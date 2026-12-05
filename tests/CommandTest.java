@@ -77,6 +77,19 @@ public final class CommandTest {
         expect(CommandEntry.merge("time", "  "), new CommandEntry.Dictation("time",""));
         expect(CommandEntry.command(" battery  "), "battery");
         expect(CommandEntry.command("x".repeat(399)+"😀").length(),399);
+        LocalCountdown c=LocalCountdown.start(5,42_000L);
+        expect(c.remainingSeconds(42_000L),5);
+        expect(c.remainingSeconds(42_100L),5);
+        expect(c.remainingSeconds(43_001L),4);
+        expect(c.remainingSeconds(47_000L),0);
+        expect(c.remainingMillis(50_000L),0L);
+        expect(c.nextTickMillis(42_400L),600L);
+        expect(c.fraction(44_500L),.5f);
+        expect(LocalCountdown.restore(42_000L,5_000L,44_000L).remainingSeconds(44_000L),3);
+        expect(LocalCountdown.restore(42_000L,5_000L,140L)==null,true);
+        expect(LocalCountdown.start(86_401,0L)==null,true);
+        expect(LocalCountdown.start(0,0L)==null,true);
+        expect(LocalCountdown.restore(42_000L,5_000L,49_000L).remainingSeconds(49_000L),0);
         System.out.println(done + " assertions passed");
     }
 }

@@ -57,6 +57,15 @@ public final class SegmentDisplay extends View {
         updateContent();
     }
 
+    /** Fixed-size, rapidly ticking value; accessibility is supplied on demand by the caller. */
+    void setVisualText(String value) {
+        String next=value==null ? "" : value;
+        if(text.equals(next)) return;
+        text=next;
+        textWidth=readoutWidth(next);
+        invalidate();
+    }
+
     public void setQuietText(String value) {
         String next = value == null ? "" : value;
         if (quietText.equals(next)) return;

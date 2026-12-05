@@ -24,6 +24,7 @@ final class HudView extends View {
     private Shader bloom;
     private float cx, cy, radius;
     private boolean foreground, firstDraw = true;
+    private float timerProgress = -1;
     private long stamp;
     private float pivotOuter, pivotInner, settledOuter, settledInner;
     private HudMotion.Cue cue = HudMotion.Cue.WAKE;
@@ -39,6 +40,12 @@ final class HudView extends View {
     void setForeground(boolean value) {
         foreground = value;
         if (!value) stamp = SystemClock.uptimeMillis() - cue.durationMs;
+        invalidate();
+    }
+
+    void timerProgress(float remainingFraction) {
+        if(timerProgress==remainingFraction) return;
+        timerProgress=remainingFraction;
         invalidate();
     }
 
@@ -146,6 +153,7 @@ final class HudView extends View {
         float outer = interpolate(pivotOuter, settledOuter, t);
         float inner = interpolate(pivotInner, settledInner, t);
         ring(canvas, 1.10f, profile.edge, .7f);
+        if(timerProgress>=0) segment(canvas,1.10f,-90,360*timerProgress,profile.ink,2.4f);
         ring(canvas, 1.00f, 0xff294f65, 1);
         ring(canvas, .82f, 0xff325c76, 1);
         ring(canvas, .56f, 0xff3b708e, 1);

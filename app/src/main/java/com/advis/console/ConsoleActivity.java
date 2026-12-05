@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -40,6 +41,14 @@ public final class ConsoleActivity extends Activity {
     private FrostedPanel replyGlass;
     private TextView state, reply, submitted, dayDetail, batteryDetail, dayExpanded, batteryExpanded;
     private SegmentDisplay dayValue, batteryValue, nowValue;
+    private TextView nowLabel, nowDetail;
+    private LinearLayout timerPendingActions, timerActiveActions;
+    private Button timerStop;
+    private LocalCountdown countdown;
+    private boolean timerFinished, foreground;
+    private int renderedTimerMode = -1;
+    private final Handler timerClock=new Handler(Looper.getMainLooper());
+    private final Runnable timerTick=() -> tickLocalTimer(true);
     private PulseMeter pulseMeter;
     private BackdropGlassView backdrop;
     private LightBayView lightBay;
@@ -85,6 +94,10 @@ public final class ConsoleActivity extends Activity {
             lastRequest = saved.getString("request", "");
             lastReply = saved.getString("reply", "");
             timerPreview = saved.getInt("timer");
+            countdown=LocalCountdown.restore(saved.getLong("countdown_start",-1),
+                saved.getLong("countdown_duration",-1),SystemClock.elapsedRealtime());
+            timerFinished=saved.getBoolean("countdown_finished");
+            if (countdown!=null || timerFinished) timerPreview=0;
             alternateDictation = saved.getString("alternate", "");
             expandedWidget = saved.getInt("expanded");
             ArrayList<String> restored = saved.getStringArrayList("session_actions");
@@ -310,52 +323,152 @@ public final class ConsoleActivity extends Activity {
     }
 
     private LinearLayout buildNowStrip() {
-        LinearLayout strip = column();
+        LinearLayout strip=column();
         strip.setPadding(dp(11),dp(7),dp(11),dp(6));
         strip.setBackground(shape(PANEL,14,LINE));
-        LinearLayout title = row();
-        TextView what = label("NOW  /  TIMER PREVIEW",10, AMBER,true);
-        what.setTypeface(display);
-        what.setLetterSpacing(.07f);
-        title.addView(what,new LinearLayout.LayoutParams(0,WRAP,1));
-        nowValue = new SegmentDisplay(this);
+        LinearLayout title=row();
+        nowLabel=label("NOW",10,AMBER,true);
+        nowLabel.setTypeface(display);
+        nowLabel.setLetterSpacing(.06f);
+        title.addView(nowLabel,new LinearLayout.LayoutParams(0,WRAP,1));
+        nowValue=new SegmentDisplay(this);
         nowValue.setInkColor(AMBER);
         nowValue.setTextSizeSp(22);
-        title.addView(nowValue,new LinearLayout.LayoutParams(dp(99),dp(29)));
-        strip.addView(title);
-        LinearLayout row = row();
-        openClock = button("Continue in Clock",true);
-        openClock.setOnClickListener(v -> handOffTimer());
-        openClock.setTextSize(13);
-        row.addView(openClock,new LinearLayout.LayoutParams(0,WRAP,1));
-        Button cancel=button("Cancel",false);
-        cancel.setOnClickListener(v -> {
-            if (replySpeech != null) replySpeech.stop();
-            timerPreview=0;
-            lastReply="Timer preview dismissed. Nothing was sent to Clock.";
-            showReply();
-            updateNowStrip(false);
-            setState("Ready · microphone off",false);
-            signal.cue(HudMotion.Cue.RESULT);
-            reveal(replyPanel,170);
+        nowValue.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host,info);
+                info.setContentDescription(timerAccessibilityText());
+            }
         });
-        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(WRAP,WRAP);
+        title.addView(nowValue,new LinearLayout.LayoutParams(dp(100),dp(29)));
+        strip.addView(title);
+        nowDetail=label("",12,QUIET,false);
+        add(strip,nowDetail,1,FILL,WRAP);
+
+        timerPendingActions=row();
+        Button start=button("Start here",true);
+        start.setTextSize(13);
+        start.setPadding(dp(5),dp(8),dp(5),dp(8));
+        start.setOnClickListener(v -> startLocalTimer());
+        timerPendingActions.addView(start,new LinearLayout.LayoutParams(0,WRAP,1.15f));
+        openClock=button("Clock",false);
+        openClock.setContentDescription("Continue in Android Clock");
+        openClock.setTextSize(13);
+        openClock.setPadding(dp(5),dp(8),dp(5),dp(8));
+        openClock.setOnClickListener(v -> handOffTimer());
+        LinearLayout.LayoutParams clockParams=new LinearLayout.LayoutParams(0,WRAP,.93f);
+        clockParams.setMarginStart(dp(6));
+        timerPendingActions.addView(openClock,clockParams);
+        Button cancel=button("Cancel",false);
+        cancel.setTextSize(13);
+        cancel.setPadding(dp(5),dp(8),dp(5),dp(8));
+        cancel.setOnClickListener(v -> clearLocalTimer(true));
+        LinearLayout.LayoutParams cancelParams=new LinearLayout.LayoutParams(0,WRAP,.92f);
         cancelParams.setMarginStart(dp(6));
-        row.addView(cancel,cancelParams);
-        add(strip,row,3,FILL,WRAP);
+        timerPendingActions.addView(cancel,cancelParams);
+        add(strip,timerPendingActions,4,FILL,WRAP);
+
+        timerActiveActions=row();
+        timerStop=button("Stop timer",false);
+        timerStop.setTextSize(13);
+        timerStop.setOnClickListener(v -> clearLocalTimer(false));
+        timerActiveActions.addView(timerStop,new LinearLayout.LayoutParams(FILL,WRAP));
+        add(strip,timerActiveActions,4,FILL,WRAP);
         strip.setVisibility(View.GONE);
         return strip;
     }
 
+    private String timerAccessibilityText() {
+        if(timerPreview>0) return "Timer duration: " + timerPreview + " seconds. Not started.";
+        if(countdown!=null)
+            return "Timer remaining: " + countdown.remainingSeconds(SystemClock.elapsedRealtime()) + " seconds.";
+        return timerFinished ? "Timer finished." : "";
+    }
+
     private void updateNowStrip(boolean animate) {
-        if (nowStrip == null) return;
-        boolean visible=timerPreview>0, alreadyVisible=nowStrip.getVisibility()==View.VISIBLE;
-        nowStrip.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (visible) {
-            nowValue.setText(DeckState.duration(timerPreview));
-            nowValue.setContentDescription("Timer duration: " + timerPreview + " seconds. Not started.");
-            if (animate && !alreadyVisible) reveal(nowStrip,230);
+        if(nowStrip==null) return;
+        boolean preview=timerPreview>0;
+        boolean running=countdown!=null;
+        int mode=preview ? 1 : running ? 2 : timerFinished ? 3 : 0;
+        boolean wasVisible=nowStrip.getVisibility()==View.VISIBLE;
+        long now=SystemClock.elapsedRealtime();
+        if(mode!=renderedTimerMode) {
+            renderedTimerMode=mode;
+            nowStrip.setVisibility(mode!=0 ? View.VISIBLE : View.GONE);
+            timerPendingActions.setVisibility(preview ? View.VISIBLE : View.GONE);
+            timerActiveActions.setVisibility(running || timerFinished ? View.VISIBLE : View.GONE);
+            if(mode!=0) {
+                nowLabel.setText(preview ? "NOW  /  TIMER PREVIEW" : running ? "NOW  /  ADVIS TIMER" : "NOW  /  TIMER FINISHED");
+                nowLabel.setTextColor(preview ? AMBER : CYAN);
+                nowValue.setInkColor(preview ? AMBER : CYAN);
+                nowDetail.setText(preview ? "Start in ADVIS, or use Clock for an alert."
+                    : running ? "In-app countdown. No background alarm."
+                    : "Your in-app timer has ended.");
+                timerStop.setText(timerFinished ? "Dismiss" : "Stop timer");
+            }
         }
+        signal.timerProgress(running ? countdown.fraction(now) : -1f);
+        if(mode==0) return;
+        int seconds=preview ? timerPreview : running ? countdown.remainingSeconds(now) : 0;
+        // The digits are painted into a fixed-size view. Timer changes must not trigger
+        // continual window-content announcements or relayout while typing.
+        nowValue.setVisualText(DeckState.duration(seconds));
+        if(animate && !wasVisible) reveal(nowStrip,230);
+    }
+
+    private void startLocalTimer() {
+        if(isLocked() || timerPreview<=0 || countdown!=null) return;
+        countdown=LocalCountdown.start(timerPreview,SystemClock.elapsedRealtime());
+        if(countdown==null) return;
+        timerPreview=0;
+        timerFinished=false;
+        lastRequest="";
+        lastReply="";
+        showReply();
+        setState("Timer running · microphone off",false);
+        signal.cue(HudMotion.Cue.IGNITE);
+        cueFeedback();
+        record("Started in-app timer");
+        tickLocalTimer(false);
+    }
+
+    private void tickLocalTimer(boolean allowForegroundCue) {
+        timerClock.removeCallbacks(timerTick);
+        long now=SystemClock.elapsedRealtime();
+        if(countdown!=null && countdown.remainingMillis(now)==0) {
+            countdown=null;
+            timerFinished=true;
+            if(!awaitingVoice && !speaking) setState("Timer finished · microphone off",false);
+            if(allowForegroundCue && foreground && !isLocked()) {
+                signal.cue(HudMotion.Cue.RESULT);
+                cueFeedback();
+            }
+            record("In-app timer finished");
+        }
+        updateNowStrip(false);
+        if(foreground && countdown!=null) {
+            long delay=countdown.nextTickMillis(SystemClock.elapsedRealtime());
+            timerClock.postDelayed(timerTick,Math.max(24,delay+12));
+        }
+    }
+
+    private void clearLocalTimer(boolean preview) {
+        if(isLocked()) return;
+        if(replySpeech!=null) replySpeech.stop();
+        boolean finished=timerFinished;
+        countdown=null;
+        timerPreview=0;
+        timerFinished=false;
+        timerClock.removeCallbacks(timerTick);
+        lastRequest="";
+        lastReply=preview ? "Timer preview dismissed. Nothing was sent to Clock."
+            : finished ? "" : "In-app timer stopped.";
+        if(!preview && !finished) record("Stopped in-app timer");
+        showReply();
+        updateNowStrip(false);
+        setState("Ready · microphone off",false);
+        signal.cue(HudMotion.Cue.RESULT);
+        if(!lastReply.isEmpty()) reveal(replyPanel,170);
     }
 
     private void applyCompactness() {
@@ -415,7 +528,7 @@ public final class ConsoleActivity extends Activity {
                 Uses an installed offline English voice. Text stays visible if none is available.
 
                 CLOCK HANDOFF
-                ADVIS does not track an Android Clock countdown.
+                ADVIS can run an in-app countdown, or open Android Clock for an alarm. It does not track Clock’s countdown.
                 """)
             .setPositiveButton("Done",null));
     }
@@ -798,6 +911,7 @@ public final class ConsoleActivity extends Activity {
     private void process(String input) {
         if(isLocked()) { setState("Unlock your phone to use ADVIS",false); return; }
         if (replySpeech != null) replySpeech.stop();
+        if (countdown!=null && countdown.remainingMillis(SystemClock.elapsedRealtime())==0) tickLocalTimer(false);
         lastRequest = input;
         timerPreview = 0;
         Command.Match command = Command.parse(input);
@@ -805,11 +919,15 @@ public final class ConsoleActivity extends Activity {
             case TIME -> "It’s " + android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date()) + ".";
             case BATTERY -> readBattery();
             case TIMER -> {
+                if (countdown!=null && countdown.remainingSeconds(SystemClock.elapsedRealtime())>0)
+                    yield "There’s already a timer running. Stop it before starting another.";
+                countdown=null;
+                timerFinished=false;
                 timerPreview = command.seconds();
                 int mins = timerPreview / 60;
                 int secs = timerPreview % 60;
                 yield "Timer ready for " + (mins > 0 ? mins + " min" : "") +
-                    (secs > 0 ? (mins > 0 ? " " : "") + secs + " sec" : "") + ". Continue in Clock to set it.";
+                    (secs > 0 ? (mins > 0 ? " " : "") + secs + " sec" : "") + ". Choose Start here or Clock.";
             }
             case HELP -> "I can check your battery, tell the time, or prepare an Android Clock timer.";
             case UNKNOWN -> "I don’t have an action for that yet. Try battery, time, or “set a timer for five minutes”.";
@@ -817,7 +935,7 @@ public final class ConsoleActivity extends Activity {
         switch (command.kind()) {
             case TIME -> record("Read local time");
             case BATTERY -> record("Read battery");
-            case TIMER -> record("Prepared timer");
+            case TIMER -> { if (timerPreview > 0) record("Prepared timer"); }
             default -> { }
         }
         updateDashboard();
@@ -878,18 +996,23 @@ public final class ConsoleActivity extends Activity {
     }
     @Override protected void onPause() {
         super.onPause();
+        foreground=false;
+        timerClock.removeCallbacks(timerTick);
         statusClock.removeCallbacks(refreshDashboard);
         if (replySpeech != null) replySpeech.stop();
         signal.setForeground(false);
     }
     @Override protected void onResume() {
         super.onResume();
+        foreground=true;
         if (signal != null) signal.setForeground(true);
+        tickLocalTimer(false);
         statusClock.removeCallbacks(refreshDashboard);
         refreshDashboard.run();
         refreshBackdrop();
     }
     @Override protected void onDestroy() {
+        timerClock.removeCallbacks(timerTick);
         if (replySpeech != null) replySpeech.close();
         super.onDestroy();
     }
@@ -900,6 +1023,11 @@ public final class ConsoleActivity extends Activity {
         out.putString("request", lastRequest);
         out.putString("reply", lastReply);
         out.putInt("timer", timerPreview);
+        if(countdown!=null) {
+            out.putLong("countdown_start",countdown.beganMs());
+            out.putLong("countdown_duration",countdown.durationMs());
+        }
+        out.putBoolean("countdown_finished",timerFinished);
         out.putInt("expanded", expandedWidget);
         out.putStringArrayList("session_actions", new ArrayList<>(recentActions));
         super.onSaveInstanceState(out);

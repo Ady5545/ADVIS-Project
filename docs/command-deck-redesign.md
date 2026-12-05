@@ -25,3 +25,7 @@ Outside the glass, use calmer matte widgets and a single primary accent; avoid r
 ## A shared light field, not painted panels
 
 The next glass pass gives the deck one original, static light field with a raking highlight through the instrument area. Time, power, and replies sample the same field at their actual positions. Scroll or expand a widget to see the frosted light shift with the panel. The dock samples both the world and the scroll layer behind it. The two readouts remain crisp; glass does not blur the text or alter what the widgets report. Mode → Glass effects compares the layered treatment with matte surfaces. The reactor retains the moving instrument state without a second grid competing with the light field.
+
+## ADVIS-owned timer
+
+Choose **Start here** from a timer preview for an honest countdown in Now. Clock remains a separate explicit handoff for system alarms. ADVIS stores a monotonic start and duration in Activity state, so the ring and remaining time catch up after an interrupted foreground session or ordinary recreation. The timer ticks only while the screen is foregrounded; there is no background alarm, notification, wake lock, or durable timer across reboot. The optional existing cues apply only to foreground completion. A second command never silently overwrites a running timer.
