@@ -48,6 +48,10 @@ public final class CommandTest {
         expect(DeckState.reactor(false,true,0), DeckState.Reactor.SPEAKING);
         expect(DeckState.reactor(true,false,0), DeckState.Reactor.VOICE);
         expect(DeckState.reactor(false,false,0), DeckState.Reactor.IDLE);
+        expect(DeckState.timerRequest(false,0), DeckState.TimerRequest.PREPARE);
+        expect(DeckState.timerRequest(false,300), DeckState.TimerRequest.KEEP_PREVIEW);
+        expect(DeckState.timerRequest(true,0), DeckState.TimerRequest.KEEP_RUNNING);
+        expect(DeckState.timerRequest(true,300), DeckState.TimerRequest.KEEP_RUNNING);
         expect(DeckState.duration(300), "05:00");
         expect(DeckState.duration(3661), "1:01:01");
         expect(DeckProfile.read("STEALTH"), DeckProfile.STEALTH);

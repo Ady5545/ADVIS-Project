@@ -465,13 +465,15 @@ public final class ConsoleActivity extends Activity {
         timerPreview=0;
         timerFinished=false;
         timerClock.removeCallbacks(timerTick);
-        lastRequest="";
-        lastReply=preview ? "Timer preview dismissed. Nothing was sent to Clock."
-            : finished ? "" : "In-app timer stopped.";
+        if(!preview || lastReply.isEmpty()) {
+            lastRequest="";
+            lastReply=preview ? "Timer preview dismissed. Nothing was sent to Clock."
+                : finished ? "" : "In-app timer stopped.";
+        }
         if(!preview && !finished) record("Stopped in-app timer");
         showReply();
         updateNowStrip(false);
-        setState("Ready · microphone off",false);
+        setState(preview ? "Timer preview canceled · microphone off" : "Ready · microphone off",false);
         signal.cue(HudMotion.Cue.RESULT);
         if(!lastReply.isEmpty()) reveal(replyPanel,170);
     }
@@ -533,7 +535,7 @@ public final class ConsoleActivity extends Activity {
                 Uses an installed offline English voice. Text stays visible if none is available.
 
                 CLOCK HANDOFF
-                ADVIS can run an in-app countdown, or open Android Clock for an alarm. It does not track Clock’s countdown.
+                ADVIS can run an in-app countdown, or open Android Clock for a timer. It does not track Clock’s countdown.
                 """)
             .setPositiveButton("Done",null));
     }
@@ -1023,40 +1025,46 @@ public final class ConsoleActivity extends Activity {
         Command.Match command = Command.parse(input);
         if(command.kind()==Command.Kind.NEXT_UP) { showNextUpEditor(); return; }
         lastRequest = input;
-        timerPreview = 0;
-        lastReply = switch (command.kind()) {
-            case TIME -> "It’s " + android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date()) + ".";
-            case BATTERY -> readBattery();
-            case TIMER -> {
-                if (countdown!=null && countdown.remainingSeconds(SystemClock.elapsedRealtime())>0)
-                    yield "There’s already a timer running. Stop it before starting another.";
-                countdown=null;
-                timerFinished=false;
-                timerPreview = command.seconds();
-                int mins = timerPreview / 60;
-                int secs = timerPreview % 60;
-                yield "Timer ready for " + (mins > 0 ? mins + " min" : "") +
-                    (secs > 0 ? (mins > 0 ? " " : "") + secs + " sec" : "") + ". Choose Start here or Clock.";
-            }
-            case HELP -> "Try battery, time, timer for five minutes, or next up to pin a task.";
-            case NEXT_UP -> throw new IllegalStateException("Next Up opens its own editor");
-            case UNKNOWN -> "I don’t have an action for that yet. Try battery, time, or “set a timer for five minutes”.";
-        };
+        boolean prepared=false;
         switch (command.kind()) {
-            case TIME -> record("Read local time");
-            case BATTERY -> record("Read battery");
-            case TIMER -> { if (timerPreview > 0) record("Prepared timer"); }
-            default -> { }
+            case TIME -> {
+                lastReply="It’s " + android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date()) + ".";
+                record("Read local time");
+            }
+            case BATTERY -> {
+                lastReply=readBattery();
+                record("Read battery");
+            }
+            case TIMER -> {
+                switch (DeckState.timerRequest(countdown!=null,timerPreview)) {
+                    case KEEP_RUNNING -> lastReply="There’s already a timer running. Stop it before starting another.";
+                    case KEEP_PREVIEW -> lastReply="A timer is already waiting. Start it or cancel it before choosing another.";
+                    case PREPARE -> {
+                        timerFinished=false;
+                        timerPreview=command.seconds();
+                        lastRequest="";
+                        lastReply="";
+                        prepared=true;
+                        record("Prepared timer");
+                    }
+                }
+            }
+            case HELP -> lastReply="Try battery, time, timer for five minutes, or next up to pin a task.";
+            case UNKNOWN -> lastReply="I don’t have an action for that yet. Try battery, time, or “set a timer for five minutes”.";
+            case NEXT_UP -> { /* Opened above without changing a pending timer or reply. */ }
         }
         updateDashboard();
         showReply();
-        updateNowStrip(true);
-        if (timerPreview == 0) reveal(replyPanel, 180);
+        updateNowStrip(prepared);
+        if(!lastReply.isEmpty()) reveal(replyPanel,180);
         refreshBackdrop();
         cueFeedback();
         setState(timerPreview > 0 ? "Awaiting confirmation" : "Ready · microphone off", false);
-        signal.cue(timerPreview > 0 ? HudMotion.Cue.CONFIRM : HudMotion.Cue.RESULT);
-        if (timerPreview == 0) replyPanel.requestRectangleOnScreen(new Rect(0, 0, replyPanel.getWidth(), dp(125)), false);
+        signal.cue(prepared ? HudMotion.Cue.CONFIRM : HudMotion.Cue.RESULT);
+        if(!lastReply.isEmpty()) replyPanel.post(() -> {
+            if(replyPanel.isShown())
+                replyPanel.requestRectangleOnScreen(new Rect(0,0,replyPanel.getWidth(),Math.min(dp(125),replyPanel.getHeight())),false);
+        });
     }
 
     private PowerReading readPower() {
@@ -1077,23 +1085,24 @@ public final class ConsoleActivity extends Activity {
         if (replySpeech != null) replySpeech.stop();
         int seconds = timerPreview;
         if (seconds <= 0) return;
-        timerPreview = 0;
-        updateNowStrip(false);
+        lastRequest="";
         try {
             startActivity(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, false).putExtra(AlarmClock.EXTRA_MESSAGE, "ADVIS timer"));
+            timerPreview=0;
             lastReply = "Sent the timer to Android Clock. Check Clock for its status.";
             record("Opened Clock for a timer");
         } catch (ActivityNotFoundException | SecurityException unavailable) {
-            lastReply = "No compatible Clock app was available. No timer was started.";
+            lastReply = "No compatible Clock app was available. No timer was started. You can still use Start here.";
         }
-        setState("Ready · microphone off", false);
+        updateNowStrip(false);
+        setState(timerPreview > 0 ? "Awaiting confirmation" : "Ready · microphone off",false);
         signal.cue(HudMotion.Cue.RESULT);
         showReply();
     }
 
     private void showReply() {
-        replyGlass.setVisibility(lastReply.isEmpty() || timerPreview > 0 ? View.GONE : View.VISIBLE);
+        replyGlass.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
         submitted.setText(lastRequest.isEmpty() ? "ADVIS" : "You: " + lastRequest);
         reply.setText(lastReply);
         readReply.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
