@@ -26,17 +26,23 @@ final class BackdropGlassView extends View {
     private final View behind;
     private final float radius, hairline;
     private final int base, edge;
+    private final boolean pane;
     private Shader translucentTint, fallbackTint;
     private BackdropLayer gpu;
     private final SoftwareLayer cpu;
     private boolean dirty = true;
 
     BackdropGlassView(Context context, View behind, int base, int edge, boolean enabled) {
+        this(context,behind,base,edge,enabled,false);
+    }
+
+    BackdropGlassView(Context context, View behind, int base, int edge, boolean enabled, boolean pane) {
         super(context);
+        this.pane=pane;
         this.behind = behind;
         this.base = base;
         this.edge = edge;
-        radius = getResources().getDisplayMetrics().density * 23;
+        radius = getResources().getDisplayMetrics().density * (pane ? 19 : 23);
         hairline = Math.max(1, getResources().getDisplayMetrics().density);
         float blurPx=18 * getResources().getDisplayMetrics().density;
         if (Build.VERSION.SDK_INT >= 31 && enabled) gpu = new BackdropLayer(blurPx);
@@ -57,7 +63,8 @@ final class BackdropGlassView extends View {
         if (height > 0) {
             int rgb = base & 0xffffff;
             translucentTint = new LinearGradient(0,0,0,height,
-                new int[]{0x9a000000 | rgb,0xdd000000 | rgb},null,Shader.TileMode.CLAMP);
+                pane ? new int[]{0x61000000 | rgb,0xbf000000 | rgb}
+                    : new int[]{0x98000000 | rgb,0xdc000000 | rgb},null,Shader.TileMode.CLAMP);
             fallbackTint = new LinearGradient(0,0,0,height,
                 new int[]{0xff000000 | rgb,0xff000000 | rgb},null,Shader.TileMode.CLAMP);
         }
@@ -82,7 +89,7 @@ final class BackdropGlassView extends View {
         canvas.restore();
         ink.setStyle(Paint.Style.STROKE);
         ink.setStrokeWidth(hairline);
-        ink.setColor((edge & 0xffffff) | 0x99000000);
+        ink.setColor((edge & 0xffffff) | (pane ? 0xad000000 : 0x99000000));
         canvas.drawRoundRect(bounds,radius,radius,ink);
     }
 

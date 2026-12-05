@@ -34,10 +34,13 @@ public final class ConsoleActivity extends Activity {
     private static final int SPEECH = 41;
     private static final int FILL = -1, WRAP = -2;
     private LinearLayout surface, replyPanel, composer, quickActions, nowStrip;
+    private FrostedPanel replyGlass;
     private TextView state, reply, submitted, dayDetail, batteryDetail, dayExpanded, batteryExpanded;
     private SegmentDisplay dayValue, batteryValue, nowValue;
     private PulseMeter pulseMeter;
     private BackdropGlassView backdrop;
+    private LightBayView lightBay;
+    private final ArrayList<BackdropGlassView> paneBackdrops=new ArrayList<>();
     private boolean glassEnabled;
     private LinearLayout dayTile, batteryTile, widgetGroup;
     private PowerBars powerBars;
@@ -101,13 +104,15 @@ public final class ConsoleActivity extends Activity {
                 return insets;
             });
         }
+        FrameLayout deckLayers = new FrameLayout(this);
+        frame.addView(deckLayers,new FrameLayout.LayoutParams(FILL,FILL));
+        lightBay = new LightBayView(this,profile);
+        deckLayers.addView(lightBay,new FrameLayout.LayoutParams(FILL,FILL));
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
-        scroll.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{BASE, BASE, PANEL}));
-        frame.addView(scroll, new FrameLayout.LayoutParams(FILL, FILL));
+        deckLayers.addView(scroll, new FrameLayout.LayoutParams(FILL, FILL));
         scroll.setOnScrollChangeListener((v, x,y, oldX,oldY) -> refreshBackdrop());
         surface = column();
         int pad = dp(18);
@@ -141,7 +146,7 @@ public final class ConsoleActivity extends Activity {
 
 
         LinearLayout instrument = column();
-        instrument.setBackground(shape(BASE, 24, 0));
+        instrument.setBackground(shape(BASE & 0x00ffffff | 0x73000000, 24, 0));
         instrument.setClipToOutline(true);
         instrument.setPadding(dp(1), dp(1), dp(1), dp(1));
         signal = new HudView(this);
@@ -163,7 +168,7 @@ public final class ConsoleActivity extends Activity {
         reactorBay.setVisibility(compactMode || typing ? View.GONE : View.VISIBLE);
         LinearLayout stateLine = row();
         stateLine.setPadding(dp(12), dp(10), dp(12), dp(11));
-        stateLine.setBackground(shape(PANEL, 14, 0));
+        stateLine.setBackground(shape(PANEL & 0x00ffffff | 0x92000000, 14, 0));
         state = label("", 13, CYAN, true);
         state.setGravity(Gravity.CENTER);
         state.setTypeface(display);
@@ -187,7 +192,7 @@ public final class ConsoleActivity extends Activity {
         else setState(timerPreview > 0 ? "Awaiting confirmation" : "Standby · microphone off", false);
 
         replyPanel = column();
-        replyPanel.setBackground(shape(PANEL,18,0));
+
         replyPanel.setPadding(dp(16), dp(13), dp(16), dp(13));
         submitted = label("", 13, QUIET, true);
         reply = label("", 17, PAPER, false);
@@ -202,7 +207,8 @@ public final class ConsoleActivity extends Activity {
             else replySpeech.read(lastReply);
         });
         add(replyPanel, readReply, 7, WRAP, WRAP);
-        add(surface, replyPanel, 15, FILL, WRAP);
+        replyGlass = new FrostedPanel(this, ambientPane(), replyPanel);
+        add(surface, replyGlass, 14, FILL, WRAP);
         showReply();
 
         TextView widgetRail = label("ON-DEVICE INSTRUMENTS", 10, CYAN, true);
@@ -228,26 +234,9 @@ public final class ConsoleActivity extends Activity {
 
         LinearLayout dock = column();
         dock.setPadding(pad, dp(8), pad, dp(11));
-        FrameLayout dockShell = new FrameLayout(this) {
-            @Override protected void onMeasure(int widthSpec,int heightSpec) {
-                // The controls determine the height, never the match-parent backdrop.
-                dock.measure(widthSpec, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightSpec),
-                    MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED ? MeasureSpec.UNSPECIFIED : MeasureSpec.AT_MOST));
-                int w=resolveSize(dock.getMeasuredWidth(),widthSpec);
-                int h=resolveSize(dock.getMeasuredHeight(),heightSpec);
-                backdrop.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));
-                setMeasuredDimension(w,h);
-            }
-            @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
-                backdrop.layout(0,0,r-l,b-t);
-                dock.layout(0,0,r-l,b-t);
-            }
-        };
         dock.setClickable(true);
-        backdrop = new BackdropGlassView(this, scroll, BASE, LINE, glassEnabled);
-        dockShell.addView(backdrop, new FrameLayout.LayoutParams(FILL,FILL));
-        dockShell.addView(dock, new FrameLayout.LayoutParams(FILL,WRAP));
+        backdrop = new BackdropGlassView(this, deckLayers, BASE, LINE, glassEnabled);
+        FrostedPanel dockShell = new FrostedPanel(this, backdrop, dock);
         dockShell.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             int space=Math.max(0,b-t)+dp(8);
             if (scroll.getPaddingBottom()!=space) scroll.setPadding(0,0,0,space);
@@ -365,7 +354,7 @@ public final class ConsoleActivity extends Activity {
         deckDialog(new AlertDialog.Builder(this).setTitle("Deck preferences")
             .setItems(new String[]{compactMode ? "Full reactor view" : "Compact console", "Theme: " + profile.label,
                 "Extra sound and haptic cues: " + (cues ? "On" : "Off"),
-                "Dock blur: " + (glassEnabled ? "On" : "Off"),
+                "Glass effects: " + (glassEnabled ? "On" : "Off"),
                 "Capabilities", "About ADVIS"}, (d,i) -> {
                 if (i==0) {
                     getPreferences(MODE_PRIVATE).edit().putBoolean("compact", !compactMode).apply();
@@ -441,7 +430,16 @@ public final class ConsoleActivity extends Activity {
         v.animate().alpha(1).translationY(0).setDuration(millis).start();
     }
 
-    private void refreshBackdrop() { if(backdrop!=null) backdrop.refresh(); }
+    private BackdropGlassView ambientPane() {
+        BackdropGlassView pane=new BackdropGlassView(this,lightBay,PANEL,LINE,glassEnabled,true);
+        paneBackdrops.add(pane);
+        return pane;
+    }
+
+    private void refreshBackdrop() {
+        for(BackdropGlassView pane:paneBackdrops) pane.refresh();
+        if(backdrop!=null) backdrop.refresh();
+    }
 
     private void cueFeedback() {
         if (!cues || voiceButton == null) return;
@@ -502,14 +500,16 @@ public final class ConsoleActivity extends Activity {
         batteryExpanded = label("Battery data comes from this device, not a remote status feed.",12,QUIET,false);
         add(batteryTile,batteryExpanded,7,FILL,WRAP);
         batteryExpanded.setVisibility(expandedWidget==2 ? View.VISIBLE : View.GONE);
+        FrostedPanel dayPane = new FrostedPanel(this,ambientPane(),dayTile);
+        FrostedPanel powerPane = new FrostedPanel(this,ambientPane(),batteryTile);
         if (stacked) {
-            add(overview, dayTile, 0, FILL, WRAP);
-            add(overview, batteryTile, 8, FILL, WRAP);
+            add(overview, dayPane, 0, FILL, WRAP);
+            add(overview, powerPane, 8, FILL, WRAP);
         } else {
-            overview.addView(dayTile, new LinearLayout.LayoutParams(0, FILL, .94f));
+            overview.addView(dayPane, new LinearLayout.LayoutParams(0, FILL, .94f));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, FILL, 1.06f);
             lp.setMarginStart(dp(8));
-            overview.addView(batteryTile, lp);
+            overview.addView(powerPane, lp);
         }
         return overview;
     }
@@ -518,7 +518,7 @@ public final class ConsoleActivity extends Activity {
         LinearLayout tile = column();
         tile.setMinimumHeight(dp(94));
         tile.setPadding(dp(13), dp(12), dp(13), dp(11));
-        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(0x328becff), shape(PANEL,18,0), null));
+        tile.setForeground(new RippleDrawable(ColorStateList.valueOf(0x328becff), null,shape(0xffffffff,18,0)));
         tile.setClickable(true);
         tile.setFocusable(true);
         tile.setOnClickListener(v -> action.run());
@@ -769,7 +769,7 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void showReply() {
-        replyPanel.setVisibility(lastReply.isEmpty() || timerPreview > 0 ? View.GONE : View.VISIBLE);
+        replyGlass.setVisibility(lastReply.isEmpty() || timerPreview > 0 ? View.GONE : View.VISIBLE);
         submitted.setText(lastRequest.isEmpty() ? "ADVIS" : "You: " + lastRequest);
         reply.setText(lastReply);
         readReply.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);

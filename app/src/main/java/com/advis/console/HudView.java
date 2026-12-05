@@ -101,7 +101,7 @@ final class HudView extends View {
 
     private void buildShaders() {
         bloom = new RadialGradient(cx, cy, radius * 1.63f,
-            new int[]{profile.edge, profile.glass, profile.base, 0xff03070c},
+            new int[]{profile.edge, 0xb2000000 | (profile.glass & 0xffffff), 0x38000000 | (profile.base & 0xffffff), 0x00000000},
             new float[]{0, .33f, .78f, 1f}, Shader.TileMode.CLAMP);
         core = new RadialGradient(cx, cy, radius * .74f,
             new int[]{profile.ink, profile.edge, 0x00112331},
@@ -132,11 +132,7 @@ final class HudView extends View {
         canvas.drawRect(0, 0, getWidth(), getHeight(), ink);
         ink.setShader(null);
 
-        // Long recessed light bars and a dark technical grid suggest a glass instrument cover.
-        stroke(0x370d2230, .75f, false);
-        float step = 18 * density;
-        for (float x = cx % step; x < getWidth(); x += step) canvas.drawLine(x, 0, x, getHeight(), ink);
-        for (float y = cy % step; y < getHeight(); y += step) canvas.drawLine(0, y, getWidth(), y, ink);
+        // Keep one set of fine positioning marks; the orbit is the visual center.
         stroke(profile.edge, .85f, false);
         float m = 11 * density, l = 16 * density;
         corner(canvas, m, m, l, l);
