@@ -103,6 +103,12 @@ public final class CommandTest {
         expect(NextUp.title("    Review\n the plan\u00a0"), "Review the plan");
         expect(NextUp.title("x".repeat(99)+"😀").length(), 99);
         expect(NextUp.title("x".repeat(101)).length(), 100);
+        expect(ReplyViewport.scrollDelta(400,560,20,520),40);
+        expect(ReplyViewport.scrollDelta(30,500,20,520),0);
+        expect(ReplyViewport.scrollDelta(4,410,20,520),-16);
+        expect(ReplyViewport.scrollDelta(400,970,20,520),380);
+        expect(ReplyViewport.scrollDelta(400,410,20,12),0);
+        expect(ReplyViewport.scrollDelta(400,400,20,520),0);
         System.out.println(done + " assertions passed");
     }
 }

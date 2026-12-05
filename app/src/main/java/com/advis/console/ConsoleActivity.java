@@ -38,7 +38,11 @@ public final class ConsoleActivity extends Activity {
     private static final int SPEECH = 41, ASSISTANT_ROLE = 42;
     private static final int FILL = -1, WRAP = -2;
     private LinearLayout surface, replyPanel, composer, quickActions, nowStrip;
-    private FrostedPanel replyGlass;
+    private FrostedPanel replyGlass, dockShell;
+    private ScrollView deckScroll;
+    private boolean replyRevealQueued;
+    private long replyRevealUntil;
+    private int replyRevealStartY;
     private TextView state, reply, submitted, dayDetail, batteryDetail, dayExpanded, batteryExpanded;
     private SegmentDisplay dayValue, batteryValue, nowValue;
     private TextView nowLabel, nowDetail, nextUpTitle;
@@ -132,6 +136,10 @@ public final class ConsoleActivity extends Activity {
         lightBay = new LightBayView(this,profile);
         deckLayers.addView(lightBay,new FrameLayout.LayoutParams(FILL,FILL));
         ScrollView scroll = new ScrollView(this);
+        deckScroll=scroll;
+        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if(t!=ot || b!=ob) queueReplyReveal();
+        });
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
@@ -262,10 +270,11 @@ public final class ConsoleActivity extends Activity {
         dock.setPadding(pad, dp(8), pad, dp(11));
         dock.setClickable(true);
         backdrop = new BackdropGlassView(this, deckLayers, BASE, LINE, glassEnabled);
-        FrostedPanel dockShell = new FrostedPanel(this, backdrop, dock);
+        dockShell = new FrostedPanel(this, backdrop, dock);
         dockShell.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             int space=Math.max(0,b-t)+dp(8);
             if (scroll.getPaddingBottom()!=space) scroll.setPadding(0,0,0,space);
+            if(t!=ot || b!=ob) queueReplyReveal();
             refreshBackdrop();
         });
         nowStrip=buildNowStrip();
@@ -475,7 +484,7 @@ public final class ConsoleActivity extends Activity {
         updateNowStrip(false);
         setState(preview ? "Timer preview canceled · microphone off" : "Ready · microphone off",false);
         signal.cue(HudMotion.Cue.RESULT);
-        if(!lastReply.isEmpty()) reveal(replyPanel,170);
+        revealNewReply(170);
     }
 
     private void applyCompactness() {
@@ -1056,15 +1065,11 @@ public final class ConsoleActivity extends Activity {
         updateDashboard();
         showReply();
         updateNowStrip(prepared);
-        if(!lastReply.isEmpty()) reveal(replyPanel,180);
+        revealNewReply(180);
         refreshBackdrop();
         cueFeedback();
         setState(timerPreview > 0 ? "Awaiting confirmation" : "Ready · microphone off", false);
         signal.cue(prepared ? HudMotion.Cue.CONFIRM : HudMotion.Cue.RESULT);
-        if(!lastReply.isEmpty()) replyPanel.post(() -> {
-            if(replyPanel.isShown())
-                replyPanel.requestRectangleOnScreen(new Rect(0,0,replyPanel.getWidth(),Math.min(dp(125),replyPanel.getHeight())),false);
-        });
     }
 
     private PowerReading readPower() {
@@ -1101,6 +1106,55 @@ public final class ConsoleActivity extends Activity {
         showReply();
     }
 
+    private void revealNewReply(long motionMs) {
+        if(lastReply.isEmpty()) {
+            replyRevealUntil=0;
+            return;
+        }
+        reveal(replyPanel,motionMs);
+        // An IME exit can lay out the full-height scroll and the floating dock
+        // again. Reconcile only that short window, not timer ticks or resuming.
+        replyRevealStartY=deckScroll.getScrollY();
+        replyRevealUntil=SystemClock.uptimeMillis()+1200;
+        queueReplyReveal();
+    }
+
+    private void queueReplyReveal() {
+        if(replyRevealQueued || dockShell==null || deckScroll==null || replyGlass==null
+            || !foreground || SystemClock.uptimeMillis()>=replyRevealUntil) return;
+        replyRevealQueued=true;
+        deckScroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                ViewTreeObserver observer=deckScroll.getViewTreeObserver();
+                if(observer.isAlive()) observer.removeOnPreDrawListener(this);
+                replyRevealQueued=false;
+                if(!foreground || !replyGlass.isShown()
+                    || SystemClock.uptimeMillis()>=replyRevealUntil) return true;
+                int[] location=new int[2];
+                deckScroll.getLocationInWindow(location);
+                int safeTop=location[1]+dp(8);
+                int scrollBottom=location[1]+deckScroll.getHeight();
+                dockShell.getLocationInWindow(location);
+                int safeBottom=Math.min(scrollBottom,location[1])-dp(8);
+                replyGlass.getLocationInWindow(location);
+                // Re-evaluate from the original scroll position so the keyboard
+                // closing doesn't leave the view higher than it needed to move.
+                int moved=deckScroll.getScrollY()-replyRevealStartY;
+                int delta=ReplyViewport.scrollDelta(location[1]+moved,
+                    location[1]+moved+replyGlass.getHeight(),safeTop,safeBottom);
+                if(delta!=moved) deckScroll.scrollTo(0,replyRevealStartY+delta);
+                return true;
+            }
+        });
+        deckScroll.invalidate();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        // Once the owner interacts again, a late IME layout cannot move their scroll.
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN) replyRevealUntil=0;
+        return super.dispatchTouchEvent(event);
+    }
+
     private void showReply() {
         replyGlass.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
         submitted.setText(lastRequest.isEmpty() ? "ADVIS" : "You: " + lastRequest);
@@ -1116,6 +1170,7 @@ public final class ConsoleActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         foreground=false;
+        replyRevealUntil=0;
         timerClock.removeCallbacks(timerTick);
         statusClock.removeCallbacks(refreshDashboard);
         if (replySpeech != null) replySpeech.stop();

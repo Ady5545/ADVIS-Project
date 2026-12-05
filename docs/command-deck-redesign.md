@@ -13,7 +13,7 @@ The user chose a blue-black, reflective cockpit with elliptical metallic rings, 
 
 - The full visual checklist includes original launcher and wordmark, compact responsive hierarchy, glass and subtle raised/inset surfaces, brushed-edge highlights, real tabular numbers and understated units, short state-specific motion, inline widget detail, and consistent overlays.
 - For output speech, use only provider PCM/range metadata where available. The waveform should be small and cannot masquerade as live dictation or ambient listening. Text stays readable, with no fabricated alignment when callbacks are unavailable. Recognition remains an explicit Android provider handoff.
-- True timer-ignition countdown motion belongs to a future ADVIS-owned or provider-observable timer. The current app makes no running-timer claim.
+- True timer-ignition motion belongs to the ADVIS-owned countdown, not a Clock timer the console cannot observe.
 - Project, web weather, analytics, and device widgets are later local/read-only integrations. Illustrations and example labels in the references aren't evidence of a connected service. Build real capability or show an honest unavailable state, never a made-up number.
 
 ## Material refinement
@@ -29,3 +29,8 @@ The next glass pass gives the deck one original, static light field with a rakin
 ## ADVIS-owned timer
 
 Choose **Start here** from a timer preview for an honest countdown in Now. Clock remains a separate explicit handoff for a timer with the system Clock app. ADVIS stores a monotonic start and duration in Activity state, so the ring and remaining time catch up after an interrupted foreground session or ordinary recreation. The timer ticks only while the screen is foregrounded; there is no background alarm, notification, wake lock, or durable timer across reboot. The optional existing cues apply only to foreground completion. A second command never silently overwrites a running timer or an unconfirmed one. A battery or time reply can appear while the original preview stays in Now. A new timer request does not replace it: decide whether to start or cancel the first one. Cancel leaves an unrelated reply on screen. If Clock is unavailable, its handoff does not consume the preview.
+
+
+## Reply clearance
+
+A new reply uses the laid-out dock edge, not the bottom of the screen, when scrolling into view. If the reply and its action fit above Now, the whole card stays visible. If the card is taller, the console reveals its start and leaves manual scrolling available. A short keyboard-layout reconciliation never runs on timer ticks, ordinary resume, or after the owner touches the screen again.
