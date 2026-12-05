@@ -33,6 +33,16 @@ public final class CommandTest {
         expect(PowerReading.of(100,100,5,true).dashboardStatus(), "Full charge");
         expect(PowerReading.of(100,100,2,false).dashboardStatus(), "Unavailable");
         expect(PowerReading.of(50,100,-1,true).dashboardStatus(), "Charge state unknown");
+        SpeechTurn speech = new SpeechTurn();
+        expect(speech.matches(null), false);
+        String first = speech.begin();
+        expect(speech.matches(first), true);
+        expect(speech.finish(first), true);
+        expect(speech.matches(first), false);
+        String second = speech.begin();
+        expect(speech.finish(first), false);
+        expect(speech.matches(second), true);
+        expect(speech.finish(second), true);
         System.out.println(done + " assertions passed");
     }
 }

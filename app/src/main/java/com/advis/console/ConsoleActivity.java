@@ -33,7 +33,7 @@ public final class ConsoleActivity extends Activity {
     private TextView state, reply, submitted, dayValue, dayDetail, batteryValue, batteryDetail;
     private LinearLayout dayTile, batteryTile;
     private PowerBars powerBars;
-    private Typeface display, body, strong;
+    private Typeface display, wordmarkFace, body, strong;
     private final ArrayList<String> recentActions = new ArrayList<>();
     private final Handler statusClock = new Handler(Looper.getMainLooper());
     private final Runnable refreshDashboard = new Runnable() {
@@ -43,7 +43,8 @@ public final class ConsoleActivity extends Activity {
         }
     };
     private EditText draft;
-    private Button openClock;
+    private Button openClock, readReply, voiceButton;
+    private ReplySpeech replySpeech;
     private HudView signal;
     private String lastRequest = "", lastReply = "";
     private boolean awaitingVoice, typing;
@@ -51,9 +52,13 @@ public final class ConsoleActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        Typeface displayFace = getResources().getFont(R.font.oxanium);
         Typeface bodyFace = getResources().getFont(R.font.space_grotesk);
-        display = typeWeight(displayFace, 600);
+        wordmarkFace = new Typeface.Builder(getAssets(), "fonts/orbitron.ttf")
+            .setFontVariationSettings("'wght' 900").build();
+        display = new Typeface.Builder(getAssets(), "fonts/orbitron.ttf")
+            .setFontVariationSettings("'wght' 680").build();
+        if (display == null) display = typeWeight(getResources().getFont(R.font.oxanium), 700);
+        if (wordmarkFace == null) wordmarkFace = display;
         body = typeWeight(bodyFace, 400);
         strong = typeWeight(bodyFace, 600);
         if (saved != null) {
@@ -67,6 +72,7 @@ public final class ConsoleActivity extends Activity {
         }
         createConsole(saved == null ? "" : saved.getString("draft", ""));
         updateDashboard();
+        replySpeech = new ReplySpeech(this, this::onReplySpeechState);
     }
 
     private void createConsole(String initialDraft) {
@@ -96,11 +102,12 @@ public final class ConsoleActivity extends Activity {
         emblem.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(emblem, new LinearLayout.LayoutParams(dp(42), dp(42)));
         LinearLayout brand = column();
-        TextView wordmark = label("ADVIS", 23, PAPER, true);
-        wordmark.setTypeface(display);
-        wordmark.setLetterSpacing(.15f);
-        TextView product = label("COMMAND DECK", 10, CYAN, true);
-        product.setLetterSpacing(.15f);
+        TextView wordmark = label("ADVIS", 30, PAPER, true);
+        wordmark.setTypeface(wordmarkFace);
+        wordmark.setLetterSpacing(.095f);
+        TextView product = label("COMMAND DECK", 9, CYAN, true);
+        product.setTypeface(display);
+        product.setLetterSpacing(.16f);
         brand.addView(wordmark);
         add(brand, product, 2, WRAP, WRAP);
         LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, WRAP, 1);
@@ -112,11 +119,11 @@ public final class ConsoleActivity extends Activity {
         surface.addView(header);
         addLine(surface, 11, 14);
 
-        TextView title = label("At your service.", 37, PAPER, false);
+        TextView title = label(greeting(), 29, PAPER, false);
         title.setTypeface(display);
         title.setLetterSpacing(-.025f);
         surface.addView(title);
-        TextView subtitle = label("Your phone at a glance.", 15, QUIET, false);
+        TextView subtitle = label("At your service. Speak or type a command.", 14, QUIET, false);
         add(surface, subtitle, 3, FILL, WRAP);
 
         LinearLayout instrument = column();
@@ -132,6 +139,8 @@ public final class ConsoleActivity extends Activity {
         stateLine.setBackgroundColor(PANEL);
         state = label("", 13, CYAN, true);
         state.setGravity(Gravity.CENTER);
+        state.setTypeface(display);
+        state.setTextSize(11);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         stateLine.addView(state, new LinearLayout.LayoutParams(FILL, WRAP));
         instrument.addView(stateLine);
@@ -150,6 +159,13 @@ public final class ConsoleActivity extends Activity {
         openClock = button("Continue in Clock", false);
         openClock.setOnClickListener(v -> handOffTimer());
         add(replyPanel, openClock, 8, FILL, WRAP);
+        readReply = button("Read reply", false);
+        readReply.setOnClickListener(v -> {
+            if (replySpeech == null) return;
+            if (replySpeech.active()) replySpeech.stop();
+            else replySpeech.read(lastReply);
+        });
+        add(replyPanel, readReply, 7, WRAP, WRAP);
         add(surface, replyPanel, 15, FILL, WRAP);
         showReply();
 
@@ -205,9 +221,12 @@ public final class ConsoleActivity extends Activity {
         quickActions.setVisibility(typing ? View.GONE : View.VISIBLE);
 
         LinearLayout actions = row();
-        Button voice = button("Speak to ADVIS", true);
-        voice.setOnClickListener(v -> launchVoice());
-        actions.addView(voice, new LinearLayout.LayoutParams(0, WRAP, 1));
+        voiceButton = button("Speak to ADVIS", true);
+        voiceButton.setOnClickListener(v -> {
+            if (replySpeech != null && replySpeech.active()) replySpeech.stop();
+            else launchVoice();
+        });
+        actions.addView(voiceButton, new LinearLayout.LayoutParams(0, WRAP, 1));
         Button type = button("Type", false);
         type.setOnClickListener(v -> showComposer(true));
         LinearLayout.LayoutParams typeParams = new LinearLayout.LayoutParams(WRAP, WRAP);
@@ -269,7 +288,8 @@ public final class ConsoleActivity extends Activity {
                 info.setClassName(Button.class.getName());
             }
         });
-        TextView label = label(caption, 11, CYAN, true);
+        TextView label = label(caption, 10, CYAN, true);
+        label.setTypeface(display);
         label.setLetterSpacing(.1f);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         tile.addView(label);
@@ -277,7 +297,7 @@ public final class ConsoleActivity extends Activity {
     }
 
     private TextView tileValue(LinearLayout parent) {
-        TextView value = label("", 27, PAPER, true);
+        TextView value = label("", 25, PAPER, true);
         value.setTypeface(display);
         value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         add(parent, value, 6, FILL, WRAP);
@@ -324,13 +344,36 @@ public final class ConsoleActivity extends Activity {
         if (recentActions.size() > 8) recentActions.remove(recentActions.size() - 1);
     }
 
+    private static String greeting() {
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        if (hour < 12) return "Good morning.";
+        if (hour < 17) return "Good afternoon.";
+        return "Good evening.";
+    }
+
+    private void onReplySpeechState(ReplySpeech.State speechState) {
+        boolean active = speechState == ReplySpeech.State.PREPARING || speechState == ReplySpeech.State.SPEAKING;
+        voiceButton.setText(active ? "Stop reply" : "Speak to ADVIS");
+        readReply.setText(active ? "Stop reading" : "Read reply");
+        switch (speechState) {
+            case PREPARING -> setState("Preparing spoken reply", false);
+            case SPEAKING -> {
+                setState("Speaking · microphone off", false);
+                signal.cue(HudMotion.Cue.VOICE);
+            }
+            case UNAVAILABLE -> setState("Offline voice unavailable · reply on screen", false);
+            default -> setState(timerPreview > 0 ? "Awaiting confirmation" : "Ready · microphone off", false);
+        }
+    }
+
     private void showAbout() {
         new AlertDialog.Builder(this).setTitle("ADVIS Console")
-            .setMessage("This first build handles time, battery and timer requests on your phone. Typing these needs no account or connection. Voice opens Android’s installed speech provider, which may use the network. ADVIS doesn’t keep a conversation history in this build.")
+            .setMessage("This first build handles time, battery and timer requests on your phone. Typing these needs no account or connection. Read reply uses an installed offline English voice when available. Voice opens Android’s installed speech provider, which may use the network. ADVIS doesn’t keep a conversation history in this build.")
             .setPositiveButton("Done", null).show();
     }
 
     private void showComposer(boolean keyboard) {
+        if (replySpeech != null) replySpeech.stop();
         typing = true;
         composer.setVisibility(View.VISIBLE);
         quickActions.setVisibility(View.GONE);
@@ -384,6 +427,7 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void process(String input) {
+        if (replySpeech != null) replySpeech.stop();
         lastRequest = input;
         timerPreview = 0;
         Command.Match command = Command.parse(input);
@@ -427,6 +471,7 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void handOffTimer() {
+        if (replySpeech != null) replySpeech.stop();
         int seconds = timerPreview;
         if (seconds <= 0) return;
         timerPreview = 0;
@@ -448,12 +493,14 @@ public final class ConsoleActivity extends Activity {
         submitted.setText(lastRequest.isEmpty() ? "ADVIS" : "You: " + lastRequest);
         reply.setText(lastReply);
         openClock.setVisibility(timerPreview > 0 ? View.VISIBLE : View.GONE);
+        readReply.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void setState(String text, boolean voiceRequested) { state.setText(text); signal.waiting(voiceRequested); }
     @Override protected void onPause() {
         super.onPause();
         statusClock.removeCallbacks(refreshDashboard);
+        if (replySpeech != null) replySpeech.stop();
         signal.setForeground(false);
     }
     @Override protected void onResume() {
@@ -461,6 +508,10 @@ public final class ConsoleActivity extends Activity {
         if (signal != null) signal.setForeground(true);
         statusClock.removeCallbacks(refreshDashboard);
         refreshDashboard.run();
+    }
+    @Override protected void onDestroy() {
+        if (replySpeech != null) replySpeech.close();
+        super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putBoolean("voice", awaitingVoice);
