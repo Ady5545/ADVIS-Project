@@ -29,6 +29,10 @@ public final class CommandTest {
         expect(HudMotion.frame(HudMotion.Cue.VOICE, 90, true, false), new HudMotion.Frame(1f, false));
         expect(HudMotion.frame(HudMotion.Cue.CONFIRM, -1, true, true).phase(), 0f);
         expect(HudMotion.frame(HudMotion.Cue.RESULT, 240, true, true).phase(), .875f);
+        expect(PowerReading.of(63,100,3,true), new PowerReading(63, "discharging"));
+        expect(PowerReading.of(100,100,5,true).dashboardStatus(), "Full charge");
+        expect(PowerReading.of(100,100,2,false).dashboardStatus(), "Unavailable");
+        expect(PowerReading.of(50,100,-1,true).dashboardStatus(), "Charge state unknown");
         System.out.println(done + " assertions passed");
     }
 }
