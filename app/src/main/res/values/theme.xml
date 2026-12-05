@@ -1,10 +1,10 @@
 <resources>
     <style name="Theme.Advis" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#141311</item>
-        <item name="android:colorAccent">#F8C669</item>
-        <item name="android:statusBarColor">#141311</item>
-        <item name="android:navigationBarColor">#141311</item>
+        <item name="android:windowBackground">#050C16</item>
+        <item name="android:colorAccent">#8BECFF</item>
+        <item name="android:statusBarColor">#050C16</item>
+        <item name="android:navigationBarColor">#050C16</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
     <string name="app_name">ADVIS Console</string>

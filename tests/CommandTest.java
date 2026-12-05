@@ -23,6 +23,12 @@ public final class CommandTest {
         expect(Command.battery(100,100,"full"), "Battery at 100%. It reports a full charge.");
         expect(Command.battery(50,100,""), "Battery at 50%. Charging status is unavailable.");
         expect(Command.battery(101,100,"full"), "This device didn’t report a battery reading.");
+        expect(HudMotion.frame(HudMotion.Cue.WAKE, 0, true, true), new HudMotion.Frame(0f, true));
+        expect(HudMotion.frame(HudMotion.Cue.WAKE, 760, true, true), new HudMotion.Frame(1f, false));
+        expect(HudMotion.frame(HudMotion.Cue.RESULT, 120, false, true), new HudMotion.Frame(1f, false));
+        expect(HudMotion.frame(HudMotion.Cue.VOICE, 90, true, false), new HudMotion.Frame(1f, false));
+        expect(HudMotion.frame(HudMotion.Cue.CONFIRM, -1, true, true).phase(), 0f);
+        expect(HudMotion.frame(HudMotion.Cue.RESULT, 240, true, true).phase(), .875f);
         System.out.println(done + " assertions passed");
     }
 }

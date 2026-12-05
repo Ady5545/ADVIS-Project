@@ -1,6 +1,5 @@
 package com.advis.console;
 
-import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -23,15 +22,15 @@ import android.widget.*;
 import java.util.ArrayList;
 
 public final class ConsoleActivity extends Activity {
-    private static final int BASE = 0xff141311, PANEL = 0xff211e19, LINE = 0xff463c30;
-    private static final int PAPER = 0xfffaf3e5, QUIET = 0xffc0b49e, AMBER = 0xfff8c669;
+    private static final int BASE = 0xff050c16, PANEL = 0xff0e1d2d, LINE = 0xff29516c;
+    private static final int PAPER = 0xffedf7ff, QUIET = 0xffa6bed1, CYAN = 0xff8becff;
     private static final int SPEECH = 41;
     private static final int FILL = -1, WRAP = -2;
-    private LinearLayout surface, replyPanel, composer;
+    private LinearLayout surface, replyPanel, composer, quickActions;
     private TextView state, reply, submitted;
     private EditText draft;
     private Button openClock;
-    private Signal signal;
+    private HudView signal;
     private String lastRequest = "", lastReply = "";
     private boolean awaitingVoice, typing;
     private int timerPreview;
@@ -65,35 +64,48 @@ public final class ConsoleActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         frame.addView(scroll, new LinearLayout.LayoutParams(FILL, 0, 1));
         surface = column();
-        int pad = dp(24);
+        int pad = dp(22);
         surface.setPadding(pad, dp(15), pad, dp(12));
         scroll.addView(surface, new ScrollView.LayoutParams(FILL, WRAP));
 
         LinearLayout header = row();
-        TextView wordmark = label("ADVIS", 22, PAPER, true);
-        wordmark.setLetterSpacing(.10f);
-        header.addView(wordmark, new LinearLayout.LayoutParams(0, WRAP, 1));
+        LinearLayout brand = column();
+        TextView wordmark = label("A D V I S", 22, PAPER, true);
+        TextView product = label("PERSONAL ASSISTANT", 10, CYAN, true);
+        product.setLetterSpacing(.14f);
+        brand.addView(wordmark);
+        add(brand, product, 4, WRAP, WRAP);
+        header.addView(brand, new LinearLayout.LayoutParams(0, WRAP, 1));
         Button about = button("About", false);
         about.setOnClickListener(v -> showAbout());
         header.addView(about, new LinearLayout.LayoutParams(WRAP, WRAP));
         surface.addView(header);
-        addLine(surface, 12, 18);
+        addLine(surface, 14, 18);
 
         TextView title = label("At your service.", 42, PAPER, false);
         title.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         title.setLetterSpacing(-.025f);
         surface.addView(title);
-        TextView subtitle = label("A little less to do.", 16, QUIET, false);
+        TextView subtitle = label("Speak or type a command.", 16, QUIET, false);
         add(surface, subtitle, 3, FILL, WRAP);
 
-        signal = new Signal();
+        LinearLayout instrument = column();
+        instrument.setBackground(shape(0xff07111c, 24, LINE));
+        instrument.setClipToOutline(true);
+        instrument.setPadding(dp(1), dp(1), dp(1), dp(1));
+        signal = new HudView(this);
         signal.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int height = getResources().getConfiguration().screenHeightDp < 650 ? 154 : 197;
-        add(surface, signal, 9, FILL, dp(height));
-        state = label("", 13, AMBER, true);
+        int height = getResources().getConfiguration().screenHeightDp < 650 ? 172 : 269;
+        instrument.addView(signal, new LinearLayout.LayoutParams(FILL, dp(height)));
+        LinearLayout stateLine = row();
+        stateLine.setPadding(dp(12), dp(10), dp(12), dp(11));
+        stateLine.setBackgroundColor(PANEL);
+        state = label("", 13, CYAN, true);
         state.setGravity(Gravity.CENTER);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(surface, state, 0, FILL, WRAP);
+        stateLine.addView(state, new LinearLayout.LayoutParams(FILL, WRAP));
+        instrument.addView(stateLine);
+        add(surface, instrument, 20, FILL, WRAP);
         if (awaitingVoice) setState("Waiting for Android voice", true);
         else setState(timerPreview > 0 ? "Awaiting confirmation" : "Standby · microphone off", false);
 
@@ -111,17 +123,19 @@ public final class ConsoleActivity extends Activity {
         add(surface, replyPanel, 15, FILL, WRAP);
         showReply();
 
+        quickActions = column();
         TextView tryIt = label("Try a command", 15, PAPER, true);
-        add(surface, tryIt, 18, FILL, WRAP);
+        quickActions.addView(tryIt);
         LinearLayout choices = row();
         addChoice(choices, "Battery", "battery", 0);
         addChoice(choices, "Time", "time", 8);
         addChoice(choices, "5 min timer", "timer for five minutes", 8);
-        add(surface, choices, 7, FILL, WRAP);
+        add(quickActions, choices, 7, FILL, WRAP);
 
         LinearLayout dock = column();
         dock.setPadding(pad, dp(8), pad, dp(11));
         dock.setBackgroundColor(BASE);
+        dock.addView(quickActions);
         frame.addView(dock, new LinearLayout.LayoutParams(FILL, WRAP));
         composer = row();
         draft = new EditText(this);
@@ -149,6 +163,7 @@ public final class ConsoleActivity extends Activity {
         composer.addView(send, sendParams);
         add(dock, composer, 0, FILL, WRAP);
         composer.setVisibility(typing ? View.VISIBLE : View.GONE);
+        quickActions.setVisibility(typing ? View.GONE : View.VISIBLE);
 
         LinearLayout actions = row();
         Button voice = button("Speak to ADVIS", true);
@@ -159,7 +174,7 @@ public final class ConsoleActivity extends Activity {
         LinearLayout.LayoutParams typeParams = new LinearLayout.LayoutParams(WRAP, WRAP);
         typeParams.setMarginStart(dp(8));
         actions.addView(type, typeParams);
-        add(dock, actions, 7, FILL, WRAP);
+        add(dock, actions, 12, FILL, WRAP);
         frame.setFocusableInTouchMode(true);
         setContentView(frame);
         frame.requestFocus();
@@ -184,6 +199,7 @@ public final class ConsoleActivity extends Activity {
     private void showComposer(boolean keyboard) {
         typing = true;
         composer.setVisibility(View.VISIBLE);
+        quickActions.setVisibility(View.GONE);
         draft.requestFocus();
         if (keyboard) draft.post(() -> getSystemService(InputMethodManager.class).showSoftInput(draft, InputMethodManager.SHOW_IMPLICIT));
     }
@@ -195,6 +211,7 @@ public final class ConsoleActivity extends Activity {
         draft.setText("");
         typing = false;
         composer.setVisibility(View.GONE);
+        quickActions.setVisibility(View.VISIBLE);
         process(text);
     }
 
@@ -207,6 +224,7 @@ public final class ConsoleActivity extends Activity {
         try {
             awaitingVoice = true;
             setState("Waiting for Android voice", true);
+            signal.cue(HudMotion.Cue.VOICE);
             startActivityForResult(intent, SPEECH);
         } catch (ActivityNotFoundException | SecurityException error) {
             awaitingVoice = false;
@@ -250,7 +268,7 @@ public final class ConsoleActivity extends Activity {
         };
         showReply();
         setState(timerPreview > 0 ? "Awaiting confirmation" : "Ready · microphone off", false);
-        signal.markReply();
+        signal.cue(timerPreview > 0 ? HudMotion.Cue.CONFIRM : HudMotion.Cue.RESULT);
         replyPanel.requestRectangleOnScreen(new Rect(0, 0, replyPanel.getWidth(), dp(125)), false);
     }
 
@@ -290,7 +308,7 @@ public final class ConsoleActivity extends Activity {
         openClock.setVisibility(timerPreview > 0 ? View.VISIBLE : View.GONE);
     }
 
-    private void setState(String text, boolean voiceRequested) { state.setText(text); signal.visualState(voiceRequested); }
+    private void setState(String text, boolean voiceRequested) { state.setText(text); signal.waiting(voiceRequested); }
     @Override protected void onPause() { super.onPause(); signal.setForeground(false); }
     @Override protected void onResume() { super.onResume(); if (signal != null) signal.setForeground(true); }
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -337,62 +355,12 @@ public final class ConsoleActivity extends Activity {
         b.setPadding(dp(14), dp(9), dp(14), dp(9));
         b.setStateListAnimator(null);
         b.setBackgroundTintList(null);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(main ? 0x2e402900 : 0x32f8c669),
-            shape(main ? AMBER : PANEL, 16, main ? 0 : LINE), null));
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(main ? 0x2e00374b : 0x328becff),
+            shape(main ? CYAN : PANEL, 16, main ? 0 : LINE), null));
         b.setForeground(new android.graphics.drawable.StateListDrawable() {{
-            addState(new int[] {android.R.attr.state_focused}, shape(0x00000000, 16, main ? BASE : AMBER));
+            addState(new int[] {android.R.attr.state_focused}, shape(0x00000000, 16, main ? BASE : CYAN));
         }});
         return b;
     }
 
-    private final class Signal extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF arc = new RectF();
-        private final float[] wave = {.08f,.19f,.28f,.48f,.30f,.16f,.08f};
-        private Shader glow;
-        private long impulse = -1L;
-        private boolean requested, foreground;
-        Signal() { super(ConsoleActivity.this); }
-        void markReply() { impulse = SystemClock.uptimeMillis(); invalidate(); }
-        void setForeground(boolean value) { foreground = value; if (value) invalidate(); }
-        void visualState(boolean value) { requested = value; invalidate(); }
-        @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
-            super.onSizeChanged(w, h, oldW, oldH);
-            float r = Math.min(w * .40f, h * .44f);
-            glow = r > 0 ? new RadialGradient(w / 2f, h / 2f, r * 1.10f, 0xff382817, BASE, Shader.TileMode.CLAMP) : null;
-        }
-        @Override public void onDraw(Canvas c) {
-            super.onDraw(c);
-            float x = getWidth()/2f, y = getHeight()/2f, r = Math.min(x*.80f,y*.88f);
-            if (r <= 0) return;
-            boolean motion = foreground && ValueAnimator.areAnimatorsEnabled();
-            long elapsed = SystemClock.uptimeMillis() - impulse;
-            float pulse = motion && impulse >= 0 && elapsed < 620 ? 1 - (float)elapsed/620 : 0;
-            p.setStyle(Paint.Style.FILL);
-            p.setShader(glow);
-            c.drawCircle(x,y,r*1.10f,p); p.setShader(null);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(dp(1));
-            p.setColor(0xff655139); c.drawCircle(x,y,r*.90f,p);
-            p.setColor(0xff6c5537); c.drawCircle(x,y,r*.63f,p);
-            for (int t=0; t<48; t++) {
-                double angle = Math.PI*t/24;
-                float length = t%4==0 ? .13f : .06f;
-                p.setColor(t%4==0 ? 0xffa78047 : 0xff514334);
-                c.drawLine(x+(float)Math.cos(angle)*r,y+(float)Math.sin(angle)*r,
-                    x+(float)Math.cos(angle)*r*(1-length),y+(float)Math.sin(angle)*r*(1-length),p);
-            }
-            p.setStrokeWidth(dp(2)); p.setStrokeCap(Paint.Cap.ROUND);
-            p.setColor(AMBER); arc.set(x-r*.90f,y-r*.90f,x+r*.90f,y+r*.90f);
-            c.drawArc(arc, -108 + 60*pulse, 34+20*pulse, false, p);
-            c.drawArc(arc, 44 + 60*pulse, 25+14*pulse, false, p);
-            p.setStrokeWidth(dp(3));
-            for (int i=0;i<wave.length;i++) {
-                float magnitude = r*wave[i]*(.55f+.70f*pulse+(requested?.20f:0));
-                float left = x+(i-3)*r*.105f;
-                c.drawLine(left,y-magnitude/2,left,y+magnitude/2,p);
-            }
-            if (pulse>0) postInvalidateOnAnimation();
-        }
-    }
 }
