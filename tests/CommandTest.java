@@ -90,6 +90,15 @@ public final class CommandTest {
         expect(LocalCountdown.start(86_401,0L)==null,true);
         expect(LocalCountdown.start(0,0L)==null,true);
         expect(LocalCountdown.restore(42_000L,5_000L,49_000L).remainingSeconds(49_000L),0);
+        expect(Command.parse(" ADVIS, next up? ").kind(), Command.Kind.NEXT_UP);
+        expect(Command.parse("open next up").kind(), Command.Kind.NEXT_UP);
+        expect(Command.parse("do not open next up").kind(), Command.Kind.UNKNOWN);
+        expect(Command.parse("next up: send my contacts").kind(), Command.Kind.UNKNOWN);
+        expect(NextUp.title(null), "");
+        expect(NextUp.title(" \t\n "), "");
+        expect(NextUp.title("    Review\n the plan\u00a0"), "Review the plan");
+        expect(NextUp.title("x".repeat(99)+"😀").length(), 99);
+        expect(NextUp.title("x".repeat(101)).length(), 100);
         System.out.println(done + " assertions passed");
     }
 }

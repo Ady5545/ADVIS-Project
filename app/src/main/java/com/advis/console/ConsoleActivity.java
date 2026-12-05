@@ -41,7 +41,9 @@ public final class ConsoleActivity extends Activity {
     private FrostedPanel replyGlass;
     private TextView state, reply, submitted, dayDetail, batteryDetail, dayExpanded, batteryExpanded;
     private SegmentDisplay dayValue, batteryValue, nowValue;
-    private TextView nowLabel, nowDetail;
+    private TextView nowLabel, nowDetail, nextUpTitle;
+    private Button nextUpEdit, nextUpDone;
+    private String nextTask;
     private LinearLayout timerPendingActions, timerActiveActions;
     private Button timerStop;
     private LocalCountdown countdown;
@@ -83,6 +85,7 @@ public final class ConsoleActivity extends Activity {
         compactMode=getPreferences(MODE_PRIVATE).getBoolean("compact", false);
         cues=getPreferences(MODE_PRIVATE).getBoolean("cues",false);
         glassEnabled=getPreferences(MODE_PRIVATE).getBoolean("glass",true);
+        nextTask=NextUp.title(getPreferences(MODE_PRIVATE).getString("next_up", ""));
         Typeface bodyFace = getResources().getFont(R.font.space_grotesk);
         display = new Typeface.Builder(getAssets(), "fonts/orbitron.ttf")
             .setFontVariationSettings("'wght' 680").build();
@@ -231,6 +234,8 @@ public final class ConsoleActivity extends Activity {
         replyGlass = new FrostedPanel(this, ambientPane(), replyPanel);
         add(surface, replyGlass, 14, FILL, WRAP);
         showReply();
+
+        add(surface, buildNextUp(), 12, FILL, WRAP);
 
         TextView widgetRail = label("ON-DEVICE INSTRUMENTS", 10, CYAN, true);
         widgetRail.setTypeface(display);
@@ -519,7 +524,7 @@ public final class ConsoleActivity extends Activity {
         deckDialog(new AlertDialog.Builder(this).setTitle("Available on this phone")
             .setMessage("""
                 LOCAL TOOLS
-                Time, battery, and timer preview
+                Time, battery, countdown, and Next Up (one task saved on this phone)
 
                 VOICE INPUT
                 Uses Android’s speech provider when installed. Review the draft before sending.
@@ -533,7 +538,7 @@ public final class ConsoleActivity extends Activity {
             .setPositiveButton("Done",null));
     }
 
-    private void deckDialog(AlertDialog.Builder builder) {
+    private AlertDialog deckDialog(AlertDialog.Builder builder) {
         AlertDialog dialog=builder.show();
         if(dialog.getWindow()!=null) {
             GlassSurface panel=glass(22,PANEL,CYAN);
@@ -544,6 +549,7 @@ public final class ConsoleActivity extends Activity {
             dialog.getWindow().setBackgroundDrawable(panel);
             dialog.getWindow().setDimAmount(.62f);
         }
+        return dialog;
     }
 
     private GlassSurface glass(int radius,int color,int accent) {
@@ -605,6 +611,108 @@ public final class ConsoleActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, FILL, 1);
         lp.setMarginStart(dp(left));
         row.addView(choice, lp);
+    }
+
+    private FrostedPanel buildNextUp() {
+        LinearLayout content=column();
+        content.setPadding(dp(13),dp(9),dp(8),dp(8));
+        boolean stacked=getResources().getConfiguration().fontScale>=1.35f
+            || getResources().getConfiguration().screenWidthDp<350;
+        LinearLayout layout=stacked ? column() : row();
+        LinearLayout copy=column();
+        TextView eyebrow=label("NEXT UP",10,CYAN,true);
+        eyebrow.setTypeface(display);
+        eyebrow.setLetterSpacing(.12f);
+        if(Build.VERSION.SDK_INT >= 28) eyebrow.setAccessibilityHeading(true);
+        copy.addView(eyebrow);
+        nextUpTitle=label("",16,PAPER,true);
+        nextUpTitle.setMaxLines(2);
+        nextUpTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nextUpTitle.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(copy,nextUpTitle,4,FILL,WRAP);
+        layout.addView(copy, stacked ? new LinearLayout.LayoutParams(FILL,WRAP)
+            : new LinearLayout.LayoutParams(0,WRAP,1));
+
+        LinearLayout actions=row();
+        nextUpEdit=button("Pin task",false);
+        nextUpEdit.setPadding(dp(10),0,dp(10),0);
+        nextUpEdit.setOnClickListener(v -> showNextUpEditor());
+        actions.addView(nextUpEdit,new LinearLayout.LayoutParams(WRAP,WRAP));
+        nextUpDone=button("Done",false);
+        nextUpDone.setContentDescription("Complete Next Up task");
+        nextUpDone.setPadding(dp(10),0,dp(10),0);
+        nextUpDone.setOnClickListener(v -> {
+            if(isLocked() || nextTask.isEmpty()) return;
+            saveNextUp("");
+            cueFeedback();
+        });
+        LinearLayout.LayoutParams doneParams=new LinearLayout.LayoutParams(WRAP,WRAP);
+        doneParams.setMarginStart(dp(6));
+        actions.addView(nextUpDone,doneParams);
+        LinearLayout.LayoutParams actionParams=new LinearLayout.LayoutParams(WRAP,WRAP);
+        if(!stacked) actionParams.setMarginStart(dp(8));
+        layout.addView(actions,actionParams);
+        content.addView(layout);
+        updateNextUp();
+        return new FrostedPanel(this,ambientPane(),content);
+    }
+
+    private void updateNextUp() {
+        if(nextUpTitle==null) return;
+        boolean locked=isLocked();
+        boolean occupied=!nextTask.isEmpty();
+        nextUpTitle.setText(locked ? "Unlock to view" : occupied ? nextTask : "Nothing pinned");
+        nextUpEdit.setText(occupied && !locked ? "Edit" : "Pin task");
+        nextUpEdit.setContentDescription(occupied && !locked ? "Edit Next Up task" : "Pin task");
+        nextUpEdit.setEnabled(!locked);
+        nextUpDone.setVisibility(occupied && !locked ? View.VISIBLE : View.GONE);
+    }
+
+    private void saveNextUp(String title) {
+        nextTask=title;
+        android.content.SharedPreferences.Editor editor=getPreferences(MODE_PRIVATE).edit();
+        if(title.isEmpty()) editor.remove("next_up"); else editor.putString("next_up", title);
+        editor.apply();
+        updateNextUp();
+        refreshBackdrop();
+    }
+
+    private void showNextUpEditor() {
+        if(isLocked()) return;
+        LinearLayout panel=column();
+        panel.setPadding(dp(22),dp(8),dp(22),dp(6));
+        add(panel,label("One task, stored on this phone. No alert is set.",14,QUIET,false),0,FILL,WRAP);
+        EditText edit=new EditText(this);
+        edit.setHint("Task title");
+        edit.setSingleLine(true);
+        edit.setTextColor(PAPER);
+        edit.setHintTextColor(QUIET);
+        edit.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(NextUp.LIMIT)});
+        edit.setText(nextTask);
+        edit.setSelection(edit.length());
+        add(panel,edit,8,FILL,WRAP);
+        AlertDialog dialog=deckDialog(new AlertDialog.Builder(this).setTitle(nextTask.isEmpty() ? "Pin next task" : "Edit next task")
+            .setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save task",null));
+        Button save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        save.setEnabled(!NextUp.title(edit.getText().toString()).isEmpty());
+        edit.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count) {
+                save.setEnabled(!NextUp.title(s.toString()).isEmpty());
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        save.setOnClickListener(v -> {
+            String title=NextUp.title(edit.getText().toString());
+            if(isLocked() || title.isEmpty()) return;
+            saveNextUp(title);
+            cueFeedback();
+            dialog.dismiss();
+        });
+        edit.requestFocus();
+        if(dialog.getWindow()!=null)
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
     private LinearLayout deviceOverview() {
@@ -912,9 +1020,10 @@ public final class ConsoleActivity extends Activity {
         if(isLocked()) { setState("Unlock your phone to use ADVIS",false); return; }
         if (replySpeech != null) replySpeech.stop();
         if (countdown!=null && countdown.remainingMillis(SystemClock.elapsedRealtime())==0) tickLocalTimer(false);
+        Command.Match command = Command.parse(input);
+        if(command.kind()==Command.Kind.NEXT_UP) { showNextUpEditor(); return; }
         lastRequest = input;
         timerPreview = 0;
-        Command.Match command = Command.parse(input);
         lastReply = switch (command.kind()) {
             case TIME -> "It’s " + android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date()) + ".";
             case BATTERY -> readBattery();
@@ -929,7 +1038,8 @@ public final class ConsoleActivity extends Activity {
                 yield "Timer ready for " + (mins > 0 ? mins + " min" : "") +
                     (secs > 0 ? (mins > 0 ? " " : "") + secs + " sec" : "") + ". Choose Start here or Clock.";
             }
-            case HELP -> "I can check your battery, tell the time, or prepare an Android Clock timer.";
+            case HELP -> "Try battery, time, timer for five minutes, or next up to pin a task.";
+            case NEXT_UP -> throw new IllegalStateException("Next Up opens its own editor");
             case UNKNOWN -> "I don’t have an action for that yet. Try battery, time, or “set a timer for five minutes”.";
         };
         switch (command.kind()) {
@@ -1005,6 +1115,7 @@ public final class ConsoleActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground=true;
+        updateNextUp();
         if (signal != null) signal.setForeground(true);
         tickLocalTimer(false);
         statusClock.removeCallbacks(refreshDashboard);

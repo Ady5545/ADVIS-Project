@@ -18,6 +18,8 @@ Acceptance: emulator install alongside other packages, tiny and normal screens, 
 
 ## Milestone 2: personal day and local memory
 
+Implemented slice: the native Next Up widget keeps one explicitly pinned task on this phone. Open the editor from the card or type `next up`; Save task pins it, Edit changes it, and Done clears it. Reopening the app keeps the pinned title. No reminders, background notifications, history, account, or calendar connection are implied.
+
 - Natural-language reminders with editable times; recurring and custom schedules; snooze preserving source; quiet hours; scheduled inbox, failure status and global pause.
 - Morning briefing and nightly wrap-up; approved, inspectable routine steps; no silent sharing or external actions.
 - Explicit memory capture, editable facts with provenance, project boundaries, private mode, decision journal, expiry and conflict review, context preview, and export. Persist only with an explicit setting and predictable deletion.

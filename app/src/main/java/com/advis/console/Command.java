@@ -5,7 +5,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class Command {
-    enum Kind { TIME, BATTERY, TIMER, HELP, UNKNOWN }
+    enum Kind { TIME, BATTERY, TIMER, NEXT_UP, HELP, UNKNOWN }
     record Match(Kind kind, int seconds) {}
     private static final Pattern TIMER = Pattern.compile(
         "(?:set |start )?(?:a )?timer(?: for)? ([0-9]{1,5}|one|two|three|four|five|six|seven|eight|nine|ten) (seconds?|minutes?)");
@@ -18,6 +18,7 @@ final class Command {
         Kind kind = switch (text) {
             case "time", "local time", "what time is it", "what's the time", "current time" -> Kind.TIME;
             case "battery", "battery level", "check battery", "check my battery", "what is my battery level" -> Kind.BATTERY;
+            case "next up", "open next up" -> Kind.NEXT_UP;
             case "help", "what can you do", "show commands" -> Kind.HELP;
             default -> Kind.UNKNOWN;
         };
