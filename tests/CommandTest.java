@@ -63,6 +63,15 @@ public final class CommandTest {
         expect(envelope.aroundPlayback(256,0).levels()[7],1f);
         expect(envelope.aroundPlayback(256,0).sampleRateHz(),8000);
         expect(envelope.aroundPlayback(513,0) == null,true);
+        int[] backdrop = {0xff000000,0xffff0000,0xff000000};
+        BackdropPixels.blur(backdrop,new int[3],3,1,1);
+        expect(backdrop[0],0xff550000);
+        expect(backdrop[1],0xff550000);
+        expect(backdrop[2],0xff550000);
+        int[] flat = {0xff123456,0xff123456,0xff123456,0xff123456};
+        BackdropPixels.blur(flat,new int[4],2,2,4);
+        expect(flat[0],0xff123456);
+        expect(flat[3],0xff123456);
         System.out.println(done + " assertions passed");
     }
 }

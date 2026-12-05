@@ -37,6 +37,8 @@ public final class ConsoleActivity extends Activity {
     private TextView state, reply, submitted, dayDetail, batteryDetail, dayExpanded, batteryExpanded;
     private SegmentDisplay dayValue, batteryValue, nowValue;
     private PulseMeter pulseMeter;
+    private BackdropGlassView backdrop;
+    private boolean glassEnabled;
     private LinearLayout dayTile, batteryTile, widgetGroup;
     private PowerBars powerBars;
     private Typeface display, body, strong;
@@ -64,6 +66,7 @@ public final class ConsoleActivity extends Activity {
         BASE=profile.base; PANEL=profile.glass; LINE=profile.edge; CYAN=profile.ink;
         compactMode=getPreferences(MODE_PRIVATE).getBoolean("compact", false);
         cues=getPreferences(MODE_PRIVATE).getBoolean("cues",false);
+        glassEnabled=getPreferences(MODE_PRIVATE).getBoolean("glass",true);
         Typeface bodyFace = getResources().getFont(R.font.space_grotesk);
         display = new Typeface.Builder(getAssets(), "fonts/orbitron.ttf")
             .setFontVariationSettings("'wght' 680").build();
@@ -87,9 +90,8 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void createConsole(String initialDraft) {
-        LinearLayout frame = column();
-        frame.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{PANEL, BASE, PANEL, BASE}));
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(BASE);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             frame.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -102,7 +104,11 @@ public final class ConsoleActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        frame.addView(scroll, new LinearLayout.LayoutParams(FILL, 0, 1));
+        scroll.setClipToPadding(false);
+        scroll.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{BASE, BASE, PANEL}));
+        frame.addView(scroll, new FrameLayout.LayoutParams(FILL, FILL));
+        scroll.setOnScrollChangeListener((v, x,y, oldX,oldY) -> refreshBackdrop());
         surface = column();
         int pad = dp(18);
         surface.setPadding(pad, dp(15), pad, dp(12));
@@ -135,7 +141,7 @@ public final class ConsoleActivity extends Activity {
 
 
         LinearLayout instrument = column();
-        instrument.setBackground(glass(25, BASE, CYAN));
+        instrument.setBackground(shape(BASE, 24, 0));
         instrument.setClipToOutline(true);
         instrument.setPadding(dp(1), dp(1), dp(1), dp(1));
         signal = new HudView(this);
@@ -144,7 +150,8 @@ public final class ConsoleActivity extends Activity {
         int height = getResources().getConfiguration().screenHeightDp < 650 ? 150 : 236;
         FrameLayout reactorBay = new FrameLayout(this);
         reactorBay.addView(signal, new FrameLayout.LayoutParams(FILL, FILL));
-        Button capability = button("Capabilities", false);
+        Button capability = button("Tools", false);
+        capability.setContentDescription("Capabilities");
         capability.setTextSize(11);
         capability.setPadding(dp(8),0,dp(8),0);
         capability.setOnClickListener(v -> showCapabilities());
@@ -156,7 +163,7 @@ public final class ConsoleActivity extends Activity {
         reactorBay.setVisibility(compactMode || typing ? View.GONE : View.VISIBLE);
         LinearLayout stateLine = row();
         stateLine.setPadding(dp(12), dp(10), dp(12), dp(11));
-        stateLine.setBackground(glass(12, PANEL, CYAN));
+        stateLine.setBackground(shape(PANEL, 14, 0));
         state = label("", 13, CYAN, true);
         state.setGravity(Gravity.CENTER);
         state.setTypeface(display);
@@ -180,7 +187,7 @@ public final class ConsoleActivity extends Activity {
         else setState(timerPreview > 0 ? "Awaiting confirmation" : "Standby · microphone off", false);
 
         replyPanel = column();
-        replyPanel.setBackground(glass(20, PANEL, CYAN));
+        replyPanel.setBackground(shape(PANEL,18,0));
         replyPanel.setPadding(dp(16), dp(13), dp(16), dp(13));
         submitted = label("", 13, QUIET, true);
         reply = label("", 17, PAPER, false);
@@ -221,11 +228,35 @@ public final class ConsoleActivity extends Activity {
 
         LinearLayout dock = column();
         dock.setPadding(pad, dp(8), pad, dp(11));
-        dock.setBackground(glass(22,BASE,CYAN));
+        FrameLayout dockShell = new FrameLayout(this) {
+            @Override protected void onMeasure(int widthSpec,int heightSpec) {
+                // The controls determine the height, never the match-parent backdrop.
+                dock.measure(widthSpec, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightSpec),
+                    MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED ? MeasureSpec.UNSPECIFIED : MeasureSpec.AT_MOST));
+                int w=resolveSize(dock.getMeasuredWidth(),widthSpec);
+                int h=resolveSize(dock.getMeasuredHeight(),heightSpec);
+                backdrop.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));
+                setMeasuredDimension(w,h);
+            }
+            @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
+                backdrop.layout(0,0,r-l,b-t);
+                dock.layout(0,0,r-l,b-t);
+            }
+        };
+        dock.setClickable(true);
+        backdrop = new BackdropGlassView(this, scroll, BASE, LINE, glassEnabled);
+        dockShell.addView(backdrop, new FrameLayout.LayoutParams(FILL,FILL));
+        dockShell.addView(dock, new FrameLayout.LayoutParams(FILL,WRAP));
+        dockShell.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            int space=Math.max(0,b-t)+dp(8);
+            if (scroll.getPaddingBottom()!=space) scroll.setPadding(0,0,0,space);
+            refreshBackdrop();
+        });
         nowStrip=buildNowStrip();
         add(dock, nowStrip, 0, FILL, WRAP);
         add(dock,quickActions, 6,FILL,WRAP);
-        frame.addView(dock, new LinearLayout.LayoutParams(FILL, WRAP));
+        frame.addView(dockShell, new FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM));
         composer = row();
         draft = new EditText(this);
         draft.setSingleLine(true);
@@ -278,7 +309,7 @@ public final class ConsoleActivity extends Activity {
     private LinearLayout buildNowStrip() {
         LinearLayout strip = column();
         strip.setPadding(dp(11),dp(7),dp(11),dp(6));
-        strip.setBackground(glass(15,PANEL,AMBER));
+        strip.setBackground(shape(PANEL,14,LINE));
         LinearLayout title = row();
         TextView what = label("NOW  /  TIMER PREVIEW",10, AMBER,true);
         what.setTypeface(display);
@@ -327,12 +358,15 @@ public final class ConsoleActivity extends Activity {
     private void applyCompactness() {
         View bay = surface.findViewWithTag("reactorBay");
         if (bay != null) bay.setVisibility(compactMode || typing ? View.GONE : View.VISIBLE);
+        refreshBackdrop();
     }
 
     private void showDisplaySettings() {
         deckDialog(new AlertDialog.Builder(this).setTitle("Deck preferences")
             .setItems(new String[]{compactMode ? "Full reactor view" : "Compact console", "Theme: " + profile.label,
-                "Extra sound and haptic cues: " + (cues ? "On" : "Off"), "Capabilities", "About ADVIS"}, (d,i) -> {
+                "Extra sound and haptic cues: " + (cues ? "On" : "Off"),
+                "Dock blur: " + (glassEnabled ? "On" : "Off"),
+                "Capabilities", "About ADVIS"}, (d,i) -> {
                 if (i==0) {
                     getPreferences(MODE_PRIVATE).edit().putBoolean("compact", !compactMode).apply();
                     recreate();
@@ -341,8 +375,11 @@ public final class ConsoleActivity extends Activity {
                     cues=!cues;
                     getPreferences(MODE_PRIVATE).edit().putBoolean("cues",cues).apply();
                     if(cues) cueFeedback();
-                } else if (i==3) showCapabilities();
-                else showAbout();
+                } else if (i==3) {
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("glass", !glassEnabled).apply();
+                    recreate();
+                } else if (i==4) showCapabilities();
+                else if (i==5) showAbout();
             })
             .setNegativeButton("Close",null));
     }
@@ -383,7 +420,7 @@ public final class ConsoleActivity extends Activity {
         AlertDialog dialog=builder.show();
         if(dialog.getWindow()!=null) {
             GlassSurface panel=glass(22,PANEL,CYAN);
-            if (Build.VERSION.SDK_INT >= 31 && getWindowManager().isCrossWindowBlurEnabled()) {
+            if (glassEnabled && Build.VERSION.SDK_INT >= 31 && getWindowManager().isCrossWindowBlurEnabled()) {
                 panel.setAlpha(228);
                 dialog.getWindow().setBackgroundBlurRadius(dp(20));
             }
@@ -403,6 +440,8 @@ public final class ConsoleActivity extends Activity {
         v.setTranslationY(dp(4));
         v.animate().alpha(1).translationY(0).setDuration(millis).start();
     }
+
+    private void refreshBackdrop() { if(backdrop!=null) backdrop.refresh(); }
 
     private void cueFeedback() {
         if (!cues || voiceButton == null) return;
@@ -479,7 +518,7 @@ public final class ConsoleActivity extends Activity {
         LinearLayout tile = column();
         tile.setMinimumHeight(dp(94));
         tile.setPadding(dp(13), dp(12), dp(13), dp(11));
-        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(0x328becff), glass(19, PANEL, CYAN), null));
+        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(0x328becff), shape(PANEL,18,0), null));
         tile.setClickable(true);
         tile.setFocusable(true);
         tile.setOnClickListener(v -> action.run());
@@ -518,6 +557,7 @@ public final class ConsoleActivity extends Activity {
         dayExpanded.setVisibility(expandedWidget == 1 ? View.VISIBLE : View.GONE);
         batteryExpanded.setVisibility(expandedWidget == 2 ? View.VISIBLE : View.GONE);
         updateDashboard();
+        refreshBackdrop();
     }
 
     private TextView tileDetail(LinearLayout parent) {
@@ -549,6 +589,7 @@ public final class ConsoleActivity extends Activity {
         batteryDetail.setText(power.dashboardStatus());
         powerBars.setPercent(power.percent());
         batteryTile.setContentDescription("Device power, " + (power.percent() < 0 ? "" : percentage + ", ") + power.dashboardStatus() + ", " + (expandedWidget==2?"expanded":"collapsed"));
+        refreshBackdrop();
     }
 
     private void showSessionLog() {
@@ -688,6 +729,7 @@ public final class ConsoleActivity extends Activity {
         showReply();
         updateNowStrip(true);
         if (timerPreview == 0) reveal(replyPanel, 180);
+        refreshBackdrop();
         cueFeedback();
         setState(timerPreview > 0 ? "Awaiting confirmation" : "Ready · microphone off", false);
         signal.cue(timerPreview > 0 ? HudMotion.Cue.CONFIRM : HudMotion.Cue.RESULT);
@@ -749,6 +791,7 @@ public final class ConsoleActivity extends Activity {
         if (signal != null) signal.setForeground(true);
         statusClock.removeCallbacks(refreshDashboard);
         refreshDashboard.run();
+        refreshBackdrop();
     }
     @Override protected void onDestroy() {
         if (replySpeech != null) replySpeech.close();
@@ -801,7 +844,7 @@ public final class ConsoleActivity extends Activity {
         b.setStateListAnimator(null);
         b.setBackgroundTintList(null);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(main ? 0x2e00374b : 0x328becff),
-            main ? shape(CYAN,16,0) : glass(16,PANEL,CYAN), null));
+            main ? shape(CYAN,16,0) : shape(PANEL,16,0), null));
         b.setForeground(new android.graphics.drawable.StateListDrawable() {{
             addState(new int[] {android.R.attr.state_focused}, shape(0x00000000, 16, main ? BASE : CYAN));
         }});

@@ -15,3 +15,9 @@ The user chose a blue-black, reflective cockpit with elliptical metallic rings, 
 - For output speech, use only provider PCM/range metadata where available. The waveform should be small and cannot masquerade as live dictation or ambient listening. Text stays readable, with no fabricated alignment when callbacks are unavailable. Recognition remains an explicit Android provider handoff.
 - True timer-ignition countdown motion belongs to a future ADVIS-owned or provider-observable timer. The current app makes no running-timer claim.
 - Project, web weather, analytics, and device widgets are later local/read-only integrations. Illustrations and example labels in the references aren't evidence of a connected service. Build real capability or show an honest unavailable state, never a made-up number.
+
+## Material refinement
+
+The dock floats above the scrolling console rather than reserving a disconnected solid row. On Android 12+ with hardware rendering it samples the app’s own scroll layer and applies a native `RenderEffect` blur *before* drawing a translucent tint. Buttons and text are a separate sharp foreground. It does not capture the device screen or require any permission. On older devices it draws the same app layer into a small private buffer, transforms it through an edge-clamped blur, then composites the tinted result. Re-render only after affected layout, scrolling, or content changes. Use an opaque matte surface when blur is off or unavailable. The owner can turn it off in Mode. Dialogs use Android’s background blur when the platform supports cross-window effects and the same matte fallback otherwise.
+
+Outside the glass, use calmer matte widgets and a single primary accent; avoid repeated neon outlines. Test older Android fallback in the installed app and test live blur separately on a supported hardware-accelerated Android device.
