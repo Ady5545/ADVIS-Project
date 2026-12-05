@@ -1,0 +1,17 @@
+# ADVIS Command Deck redesign
+
+The user chose a blue-black, reflective cockpit with elliptical metallic rings, a strong original wordmark, a voice control, compact signal display, and tinted, expandable data panels. The two reference images informed the styling and hierarchy only. The application ships no reference image, character art, film logo, suit controls, fabricated data, or copyrighted screen captures.
+
+## First native build
+
+- Get the layered reactor, blue-black glass, beveled highlights, inset display areas and original identity into the actual installed app. Keep text contrast above decoration, preserve motion-off, and test a narrow viewport with larger type.
+- The real widgets start with local time and device power. Preserve actual values in suitable tabular readouts, with quiet units. Tap to expand/collapse inline. Compact mode retains the command path and replies without making the large reactor mandatory.
+- Put the pending Clock handoff in a Now strip. Show a **duration**, not a running timer. Confirmation brackets represent pending action even after rotation or a voice handoff; Clock launches only after Continue in Clock. Cancel clears the action. Do not show a countdown for an external timer that ADVIS cannot observe.
+- Expose only available capabilities in the reactor’s menu. Give appearance controls a shared dialog style; prefer original profile palettes, bounded motion, and locally optional cues.
+
+## Follow-through and acceptance
+
+- The full visual checklist includes original launcher and wordmark, compact responsive hierarchy, glass and subtle raised/inset surfaces, brushed-edge highlights, real tabular numbers and understated units, short state-specific motion, inline widget detail, and consistent overlays.
+- For output speech, use only provider PCM/range metadata where available. The waveform should be small and cannot masquerade as live dictation or ambient listening. Text stays readable, with no fabricated alignment when callbacks are unavailable. Recognition remains an explicit Android provider handoff.
+- True timer-ignition countdown motion belongs to a future ADVIS-owned or provider-observable timer. The current app makes no running-timer claim.
+- Project, web weather, analytics, and device widgets are later local/read-only integrations. Illustrations and example labels in the references aren't evidence of a connected service. Build real capability or show an honest unavailable state, never a made-up number.

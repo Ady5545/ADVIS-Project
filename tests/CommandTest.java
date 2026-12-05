@@ -43,6 +43,26 @@ public final class CommandTest {
         expect(speech.finish(first), false);
         expect(speech.matches(second), true);
         expect(speech.finish(second), true);
+        expect(DeckState.reactor(true,false,300), DeckState.Reactor.CONFIRM);
+        expect(DeckState.reactor(false,true,3), DeckState.Reactor.CONFIRM);
+        expect(DeckState.reactor(false,true,0), DeckState.Reactor.SPEAKING);
+        expect(DeckState.reactor(true,false,0), DeckState.Reactor.VOICE);
+        expect(DeckState.reactor(false,false,0), DeckState.Reactor.IDLE);
+        expect(DeckState.duration(300), "05:00");
+        expect(DeckState.duration(3661), "1:01:01");
+        expect(DeckProfile.read("STEALTH"), DeckProfile.STEALTH);
+        expect(DeckProfile.read("unknown"), DeckProfile.STARK);
+        SpeechEnvelope envelope = new SpeechEnvelope();
+        expect(envelope.aroundPlayback(0,0) == null, true);
+        envelope.configure(8000, SpeechEnvelope.Encoding.U8, 1);
+        byte[] voiceBytes = new byte[512];
+        java.util.Arrays.fill(voiceBytes, (byte)128);
+        voiceBytes[270]=0;
+        envelope.append(voiceBytes);
+        expect(envelope.aroundPlayback(0,0).levels()[7],0f);
+        expect(envelope.aroundPlayback(256,0).levels()[7],1f);
+        expect(envelope.aroundPlayback(256,0).sampleRateHz(),8000);
+        expect(envelope.aroundPlayback(513,0) == null,true);
         System.out.println(done + " assertions passed");
     }
 }

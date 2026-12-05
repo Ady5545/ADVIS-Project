@@ -1,5 +1,6 @@
 package com.advis.console;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -14,7 +15,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.provider.AlarmClock;
 import android.speech.RecognizerIntent;
 import android.text.InputFilter;
@@ -25,15 +28,19 @@ import java.util.ArrayList;
 import java.util.Date;
 
 public final class ConsoleActivity extends Activity {
-    private static final int BASE = 0xff050c16, PANEL = 0xff0e1d2d, LINE = 0xff29516c;
-    private static final int PAPER = 0xffedf7ff, QUIET = 0xffa6bed1, CYAN = 0xff8becff;
+    private int BASE, PANEL, LINE, CYAN;
+    private static final int PAPER = 0xffedf7ff, QUIET = 0xffb5cad7, AMBER = 0xffffce83;
+    private DeckProfile profile;
     private static final int SPEECH = 41;
     private static final int FILL = -1, WRAP = -2;
-    private LinearLayout surface, replyPanel, composer, quickActions;
-    private TextView state, reply, submitted, dayValue, dayDetail, batteryValue, batteryDetail;
-    private LinearLayout dayTile, batteryTile;
+    private LinearLayout surface, replyPanel, composer, quickActions, nowStrip;
+    private TextView state, reply, submitted, dayDetail, batteryDetail, dayExpanded, batteryExpanded;
+    private SegmentDisplay dayValue, batteryValue, nowValue;
+    private PulseMeter pulseMeter;
+    private LinearLayout dayTile, batteryTile, widgetGroup;
     private PowerBars powerBars;
-    private Typeface display, wordmarkFace, body, strong;
+    private Typeface display, body, strong;
+    private static final java.util.regex.Pattern CLOCK_READOUT = java.util.regex.Pattern.compile("^([0-9:]+)\\s*(.*)$");
     private final ArrayList<String> recentActions = new ArrayList<>();
     private final Handler statusClock = new Handler(Looper.getMainLooper());
     private final Runnable refreshDashboard = new Runnable() {
@@ -47,18 +54,20 @@ public final class ConsoleActivity extends Activity {
     private ReplySpeech replySpeech;
     private HudView signal;
     private String lastRequest = "", lastReply = "";
-    private boolean awaitingVoice, typing;
+    private boolean awaitingVoice, typing, compactMode, speaking, cues;
+    private int expandedWidget;
     private int timerPreview;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        profile = DeckProfile.read(getPreferences(MODE_PRIVATE).getString("deck_profile", "STARK"));
+        BASE=profile.base; PANEL=profile.glass; LINE=profile.edge; CYAN=profile.ink;
+        compactMode=getPreferences(MODE_PRIVATE).getBoolean("compact", false);
+        cues=getPreferences(MODE_PRIVATE).getBoolean("cues",false);
         Typeface bodyFace = getResources().getFont(R.font.space_grotesk);
-        wordmarkFace = new Typeface.Builder(getAssets(), "fonts/orbitron.ttf")
-            .setFontVariationSettings("'wght' 900").build();
         display = new Typeface.Builder(getAssets(), "fonts/orbitron.ttf")
             .setFontVariationSettings("'wght' 680").build();
         if (display == null) display = typeWeight(getResources().getFont(R.font.oxanium), 700);
-        if (wordmarkFace == null) wordmarkFace = display;
         body = typeWeight(bodyFace, 400);
         strong = typeWeight(bodyFace, 600);
         if (saved != null) {
@@ -67,17 +76,20 @@ public final class ConsoleActivity extends Activity {
             lastReply = saved.getString("reply", "");
             timerPreview = saved.getInt("timer");
             typing = saved.getBoolean("typing");
+            expandedWidget = saved.getInt("expanded");
             ArrayList<String> restored = saved.getStringArrayList("session_actions");
             if (restored != null) recentActions.addAll(restored);
         }
         createConsole(saved == null ? "" : saved.getString("draft", ""));
         updateDashboard();
         replySpeech = new ReplySpeech(this, this::onReplySpeechState);
+        connectSpeechVisuals();
     }
 
     private void createConsole(String initialDraft) {
         LinearLayout frame = column();
-        frame.setBackgroundColor(BASE);
+        frame.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{PANEL, BASE, PANEL, BASE}));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             frame.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -92,7 +104,7 @@ public final class ConsoleActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         frame.addView(scroll, new LinearLayout.LayoutParams(FILL, 0, 1));
         surface = column();
-        int pad = dp(22);
+        int pad = dp(18);
         surface.setPadding(pad, dp(15), pad, dp(12));
         scroll.addView(surface, new ScrollView.LayoutParams(FILL, WRAP));
 
@@ -102,63 +114,80 @@ public final class ConsoleActivity extends Activity {
         emblem.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(emblem, new LinearLayout.LayoutParams(dp(42), dp(42)));
         LinearLayout brand = column();
-        TextView wordmark = label("ADVIS", 30, PAPER, true);
-        wordmark.setTypeface(wordmarkFace);
-        wordmark.setLetterSpacing(.095f);
+        ImageView wordmark = new ImageView(this);
+        wordmark.setImageResource(R.drawable.advis_wordmark);
+        wordmark.setColorFilter(CYAN);
+        wordmark.setScaleType(ImageView.ScaleType.FIT_START);
+        wordmark.setContentDescription("ADVIS");
         TextView product = label("COMMAND DECK", 9, CYAN, true);
         product.setTypeface(display);
         product.setLetterSpacing(.16f);
-        brand.addView(wordmark);
+        brand.addView(wordmark, new LinearLayout.LayoutParams(dp(132),dp(23)));
         add(brand, product, 2, WRAP, WRAP);
         LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, WRAP, 1);
         brandParams.setMarginStart(dp(8));
         header.addView(brand, brandParams);
-        Button about = button("About", false);
-        about.setOnClickListener(v -> showAbout());
+        Button about = button("Mode", false);
+        about.setOnClickListener(v -> showDisplaySettings());
         header.addView(about, new LinearLayout.LayoutParams(WRAP, WRAP));
         surface.addView(header);
-        addLine(surface, 11, 14);
+        addLine(surface, 11, 4);
 
-        TextView title = label(greeting(), 29, PAPER, false);
-        title.setTypeface(display);
-        title.setLetterSpacing(-.025f);
-        surface.addView(title);
-        TextView subtitle = label("At your service. Speak or type a command.", 14, QUIET, false);
-        add(surface, subtitle, 3, FILL, WRAP);
 
         LinearLayout instrument = column();
-        instrument.setBackground(shape(0xff07111c, 24, LINE));
+        instrument.setBackground(glass(25, BASE, CYAN));
         instrument.setClipToOutline(true);
         instrument.setPadding(dp(1), dp(1), dp(1), dp(1));
         signal = new HudView(this);
+        signal.profile(profile);
         signal.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int height = getResources().getConfiguration().screenHeightDp < 650 ? 143 : 219;
-        instrument.addView(signal, new LinearLayout.LayoutParams(FILL, dp(height)));
+        int height = getResources().getConfiguration().screenHeightDp < 650 ? 150 : 236;
+        FrameLayout reactorBay = new FrameLayout(this);
+        reactorBay.addView(signal, new FrameLayout.LayoutParams(FILL, FILL));
+        Button capability = button("Capabilities", false);
+        capability.setTextSize(11);
+        capability.setPadding(dp(8),0,dp(8),0);
+        capability.setOnClickListener(v -> showCapabilities());
+        FrameLayout.LayoutParams cap = new FrameLayout.LayoutParams(WRAP,dp(48),Gravity.BOTTOM|Gravity.END);
+        cap.setMargins(dp(7),dp(2),dp(10),dp(4));
+        reactorBay.addView(capability,cap);
+        reactorBay.setTag("reactorBay");
+        instrument.addView(reactorBay, new LinearLayout.LayoutParams(FILL, dp(height)));
+        reactorBay.setVisibility(compactMode || typing ? View.GONE : View.VISIBLE);
         LinearLayout stateLine = row();
         stateLine.setPadding(dp(12), dp(10), dp(12), dp(11));
-        stateLine.setBackgroundColor(PANEL);
+        stateLine.setBackground(glass(12, PANEL, CYAN));
         state = label("", 13, CYAN, true);
         state.setGravity(Gravity.CENTER);
         state.setTypeface(display);
         state.setTextSize(11);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        stateLine.addView(state, new LinearLayout.LayoutParams(FILL, WRAP));
+        stateLine.addView(state, new LinearLayout.LayoutParams(0, WRAP, 1));
+        pulseMeter = new PulseMeter(this,CYAN);
+        pulseMeter.setVisibility(View.GONE);
+        stateLine.addView(pulseMeter, new LinearLayout.LayoutParams(dp(52), dp(16)));
         instrument.addView(stateLine);
-        add(surface, instrument, 16, FILL, WRAP);
+        add(surface, instrument, 8, FILL, WRAP);
+        TextView title = label(greeting(), 25, PAPER, false);
+        title.setTypeface(display);
+        title.setGravity(compactMode ? Gravity.START : Gravity.CENTER);
+        title.setLetterSpacing(-.03f);
+        add(surface,title,14,FILL,WRAP);
+        TextView subtitle = label("At your service.", 14, QUIET, false);
+        subtitle.setGravity(compactMode ? Gravity.START : Gravity.CENTER);
+        add(surface, subtitle, 3, FILL, WRAP);
         if (awaitingVoice) setState("Waiting for Android voice", true);
         else setState(timerPreview > 0 ? "Awaiting confirmation" : "Standby · microphone off", false);
 
         replyPanel = column();
-        replyPanel.setBackground(shape(PANEL, 20, LINE));
+        replyPanel.setBackground(glass(20, PANEL, CYAN));
         replyPanel.setPadding(dp(16), dp(13), dp(16), dp(13));
         submitted = label("", 13, QUIET, true);
         reply = label("", 17, PAPER, false);
         reply.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         replyPanel.addView(submitted);
         add(replyPanel, reply, 4, FILL, WRAP);
-        openClock = button("Continue in Clock", false);
-        openClock.setOnClickListener(v -> handOffTimer());
-        add(replyPanel, openClock, 8, FILL, WRAP);
+
         readReply = button("Read reply", false);
         readReply.setOnClickListener(v -> {
             if (replySpeech == null) return;
@@ -169,7 +198,11 @@ public final class ConsoleActivity extends Activity {
         add(surface, replyPanel, 15, FILL, WRAP);
         showReply();
 
-        add(surface, deviceOverview(), 14, FILL, WRAP);
+        TextView widgetRail = label("ON-DEVICE INSTRUMENTS", 10, CYAN, true);
+        widgetRail.setTypeface(display);
+        widgetRail.setLetterSpacing(.12f);
+        add(surface, widgetRail, 14, FILL, WRAP);
+        add(surface, deviceOverview(), 6, FILL, WRAP);
 
         quickActions = column();
         TextView tryIt = label("QUICK ACTIONS", 11, QUIET, true);
@@ -177,7 +210,7 @@ public final class ConsoleActivity extends Activity {
         quickActions.addView(tryIt);
         LinearLayout choices = row();
         addChoice(choices, "5 min timer", "timer for five minutes", 0);
-        addChoice(choices, "Commands", "show commands", 8);
+        addChoice(choices, "Help", "show commands", 8);
         Button session = button("Session log", false);
         session.setPadding(dp(6), dp(10), dp(6), dp(10));
         session.setOnClickListener(v -> showSessionLog());
@@ -188,8 +221,10 @@ public final class ConsoleActivity extends Activity {
 
         LinearLayout dock = column();
         dock.setPadding(pad, dp(8), pad, dp(11));
-        dock.setBackgroundColor(BASE);
-        dock.addView(quickActions);
+        dock.setBackground(glass(22,BASE,CYAN));
+        nowStrip=buildNowStrip();
+        add(dock, nowStrip, 0, FILL, WRAP);
+        add(dock,quickActions, 6,FILL,WRAP);
         frame.addView(dock, new LinearLayout.LayoutParams(FILL, WRAP));
         composer = row();
         draft = new EditText(this);
@@ -237,6 +272,165 @@ public final class ConsoleActivity extends Activity {
         setContentView(frame);
         frame.requestFocus();
         frame.requestApplyInsets();
+        updateNowStrip(false);
+    }
+
+    private LinearLayout buildNowStrip() {
+        LinearLayout strip = column();
+        strip.setPadding(dp(11),dp(7),dp(11),dp(6));
+        strip.setBackground(glass(15,PANEL,AMBER));
+        LinearLayout title = row();
+        TextView what = label("NOW  /  TIMER PREVIEW",10, AMBER,true);
+        what.setTypeface(display);
+        what.setLetterSpacing(.07f);
+        title.addView(what,new LinearLayout.LayoutParams(0,WRAP,1));
+        nowValue = new SegmentDisplay(this);
+        nowValue.setInkColor(AMBER);
+        nowValue.setTextSizeSp(22);
+        title.addView(nowValue,new LinearLayout.LayoutParams(dp(99),dp(29)));
+        strip.addView(title);
+        LinearLayout row = row();
+        openClock = button("Continue in Clock",true);
+        openClock.setOnClickListener(v -> handOffTimer());
+        openClock.setTextSize(13);
+        row.addView(openClock,new LinearLayout.LayoutParams(0,WRAP,1));
+        Button cancel=button("Cancel",false);
+        cancel.setOnClickListener(v -> {
+            if (replySpeech != null) replySpeech.stop();
+            timerPreview=0;
+            lastReply="Timer preview dismissed. Nothing was sent to Clock.";
+            showReply();
+            updateNowStrip(false);
+            setState("Ready · microphone off",false);
+            signal.cue(HudMotion.Cue.RESULT);
+            reveal(replyPanel,170);
+        });
+        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(WRAP,WRAP);
+        cancelParams.setMarginStart(dp(6));
+        row.addView(cancel,cancelParams);
+        add(strip,row,3,FILL,WRAP);
+        strip.setVisibility(View.GONE);
+        return strip;
+    }
+
+    private void updateNowStrip(boolean animate) {
+        if (nowStrip == null) return;
+        boolean visible=timerPreview>0, alreadyVisible=nowStrip.getVisibility()==View.VISIBLE;
+        nowStrip.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible) {
+            nowValue.setText(DeckState.duration(timerPreview));
+            nowValue.setContentDescription("Timer duration: " + timerPreview + " seconds. Not started.");
+            if (animate && !alreadyVisible) reveal(nowStrip,230);
+        }
+    }
+
+    private void applyCompactness() {
+        View bay = surface.findViewWithTag("reactorBay");
+        if (bay != null) bay.setVisibility(compactMode || typing ? View.GONE : View.VISIBLE);
+    }
+
+    private void showDisplaySettings() {
+        deckDialog(new AlertDialog.Builder(this).setTitle("Deck preferences")
+            .setItems(new String[]{compactMode ? "Full reactor view" : "Compact console", "Theme: " + profile.label,
+                "Extra sound and haptic cues: " + (cues ? "On" : "Off"), "Capabilities", "About ADVIS"}, (d,i) -> {
+                if (i==0) {
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("compact", !compactMode).apply();
+                    recreate();
+                } else if (i==1) chooseProfile();
+                else if (i==2) {
+                    cues=!cues;
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("cues",cues).apply();
+                    if(cues) cueFeedback();
+                } else if (i==3) showCapabilities();
+                else showAbout();
+            })
+            .setNegativeButton("Close",null));
+    }
+
+    private void chooseProfile() {
+        DeckProfile[] all=DeckProfile.values();
+        String[] choices = new String[all.length];
+        for(int i=0;i<all.length;i++) choices[i]=all[i].label;
+        deckDialog(new AlertDialog.Builder(this).setTitle("Deck theme")
+            .setSingleChoiceItems(choices,profile.ordinal(),(d,i) -> {
+                d.dismiss();
+                if(all[i]!=profile) {
+                    getPreferences(MODE_PRIVATE).edit().putString("deck_profile",all[i].name()).apply();
+                    recreate();
+                }
+            }).setNegativeButton("Cancel",null));
+    }
+
+    private void showCapabilities() {
+        deckDialog(new AlertDialog.Builder(this).setTitle("Available on this phone")
+            .setMessage("""
+                LOCAL TOOLS
+                Time, battery, and timer preview
+
+                VOICE INPUT
+                Uses Android’s speech provider when installed. Review the draft before sending.
+
+                READ REPLY
+                Uses an installed offline English voice. Text stays visible if none is available.
+
+                CLOCK HANDOFF
+                ADVIS does not track an Android Clock countdown.
+                """)
+            .setPositiveButton("Done",null));
+    }
+
+    private void deckDialog(AlertDialog.Builder builder) {
+        AlertDialog dialog=builder.show();
+        if(dialog.getWindow()!=null) {
+            GlassSurface panel=glass(22,PANEL,CYAN);
+            if (Build.VERSION.SDK_INT >= 31 && getWindowManager().isCrossWindowBlurEnabled()) {
+                panel.setAlpha(228);
+                dialog.getWindow().setBackgroundBlurRadius(dp(20));
+            }
+            dialog.getWindow().setBackgroundDrawable(panel);
+            dialog.getWindow().setDimAmount(.62f);
+        }
+    }
+
+    private GlassSurface glass(int radius,int color,int accent) {
+        return new GlassSurface(dp(radius), dp(1), color, accent);
+    }
+
+    private void reveal(View v, long millis) {
+        v.animate().cancel();
+        if (!ValueAnimator.areAnimatorsEnabled()) { v.setAlpha(1); v.setTranslationY(0); return; }
+        v.setAlpha(.72f);
+        v.setTranslationY(dp(4));
+        v.animate().alpha(1).translationY(0).setDuration(millis).start();
+    }
+
+    private void cueFeedback() {
+        if (!cues || voiceButton == null) return;
+        voiceButton.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        voiceButton.playSoundEffect(SoundEffectConstants.CLICK);
+    }
+
+    private void connectSpeechVisuals() {
+        replySpeech.setVisualization(new ReplySpeech.Visualization() {
+            @Override public void onEnvelope(float[] levels, int sampleRateHz) {
+                if (pulseMeter==null || !speaking) return;
+                pulseMeter.levels(levels);
+                pulseMeter.setVisibility(levels!=null && levels.length>0 ? View.VISIBLE : View.GONE);
+            }
+            @Override public void onRange(int start, int end) {
+                if (!speaking || reply==null || start<0 || end<=start || end>lastReply.length()) return;
+                SpannableString highlight=new SpannableString(lastReply);
+                highlight.setSpan(new ForegroundColorSpan(CYAN),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                reply.setText(highlight);
+            }
+            @Override public void onClear() {
+                if (pulseMeter != null) {
+                    pulseMeter.levels(null);
+                    pulseMeter.setVisibility(View.GONE);
+                }
+                if(reply!=null) reply.setText(lastReply);
+            }
+        });
     }
 
     private void addChoice(LinearLayout row, String caption, String command, int left) {
@@ -249,25 +443,32 @@ public final class ConsoleActivity extends Activity {
     }
 
     private LinearLayout deviceOverview() {
-        boolean stacked = getResources().getConfiguration().screenWidthDp < 350
+        boolean stacked = compactMode || getResources().getConfiguration().screenWidthDp < 350
             || getResources().getConfiguration().fontScale >= 1.4f;
         LinearLayout overview = stacked ? column() : row();
+        widgetGroup=overview;
         overview.setBaselineAligned(false);
-        dayTile = tile("LOCAL TIME", () -> process("time"));
+        dayTile = tile("LOCAL TIME", () -> toggleWidget(1));
         dayValue = tileValue(dayTile);
         dayDetail = tileDetail(dayTile);
-        batteryTile = tile("DEVICE POWER", () -> process("battery"));
+        dayExpanded = label("This follows Android’s clock and time format.",12,QUIET,false);
+        add(dayTile,dayExpanded,7,FILL,WRAP);
+        dayExpanded.setVisibility(expandedWidget==1 ? View.VISIBLE : View.GONE);
+        batteryTile = tile("DEVICE POWER", () -> toggleWidget(2));
         batteryValue = tileValue(batteryTile);
         powerBars = new PowerBars();
         powerBars.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         add(batteryTile, powerBars, 5, FILL, dp(5));
         batteryDetail = tileDetail(batteryTile);
+        batteryExpanded = label("Battery data comes from this device, not a remote status feed.",12,QUIET,false);
+        add(batteryTile,batteryExpanded,7,FILL,WRAP);
+        batteryExpanded.setVisibility(expandedWidget==2 ? View.VISIBLE : View.GONE);
         if (stacked) {
             add(overview, dayTile, 0, FILL, WRAP);
             add(overview, batteryTile, 8, FILL, WRAP);
         } else {
-            overview.addView(dayTile, new LinearLayout.LayoutParams(0, FILL, 1));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, FILL, 1);
+            overview.addView(dayTile, new LinearLayout.LayoutParams(0, FILL, .94f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, FILL, 1.06f);
             lp.setMarginStart(dp(8));
             overview.addView(batteryTile, lp);
         }
@@ -276,9 +477,9 @@ public final class ConsoleActivity extends Activity {
 
     private LinearLayout tile(String caption, Runnable action) {
         LinearLayout tile = column();
-        tile.setMinimumHeight(dp(108));
+        tile.setMinimumHeight(dp(94));
         tile.setPadding(dp(13), dp(12), dp(13), dp(11));
-        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(0x328becff), shape(PANEL, 19, LINE), null));
+        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(0x328becff), glass(19, PANEL, CYAN), null));
         tile.setClickable(true);
         tile.setFocusable(true);
         tile.setOnClickListener(v -> action.run());
@@ -288,7 +489,7 @@ public final class ConsoleActivity extends Activity {
                 info.setClassName(Button.class.getName());
             }
         });
-        TextView label = label(caption, 10, CYAN, true);
+        TextView label = label(caption + "  ›", 10, CYAN, true);
         label.setTypeface(display);
         label.setLetterSpacing(.1f);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -296,12 +497,27 @@ public final class ConsoleActivity extends Activity {
         return tile;
     }
 
-    private TextView tileValue(LinearLayout parent) {
-        TextView value = label("", 25, PAPER, true);
-        value.setTypeface(display);
+    private SegmentDisplay tileValue(LinearLayout parent) {
+        SegmentDisplay value = new SegmentDisplay(this);
+        value.setInkColor(PAPER);
         value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        add(parent, value, 6, FILL, WRAP);
+        add(parent, value, 6, FILL, dp(29));
         return value;
+    }
+
+    private void toggleWidget(int target) {
+        if (ValueAnimator.areAnimatorsEnabled() && widgetGroup != null) {
+            android.transition.TransitionSet change = new android.transition.TransitionSet()
+                .setOrdering(android.transition.TransitionSet.ORDERING_TOGETHER)
+                .addTransition(new android.transition.ChangeBounds())
+                .addTransition(new android.transition.Fade());
+            change.setDuration(200);
+            android.transition.TransitionManager.beginDelayedTransition(widgetGroup,change);
+        }
+        expandedWidget = expandedWidget == target ? 0 : target;
+        dayExpanded.setVisibility(expandedWidget == 1 ? View.VISIBLE : View.GONE);
+        batteryExpanded.setVisibility(expandedWidget == 2 ? View.VISIBLE : View.GONE);
+        updateDashboard();
     }
 
     private TextView tileDetail(LinearLayout parent) {
@@ -315,15 +531,24 @@ public final class ConsoleActivity extends Activity {
         Date now = new Date();
         String time = android.text.format.DateFormat.getTimeFormat(this).format(now);
         String date = android.text.format.DateFormat.getMediumDateFormat(this).format(now);
-        dayValue.setText(time);
+        String compactTime=time.trim();
+        java.util.regex.Matcher clock=CLOCK_READOUT.matcher(compactTime);
+        if (clock.matches()) {
+            dayValue.setText(clock.group(1));
+            dayValue.setQuietText(clock.group(2));
+        } else {
+            dayValue.setText(compactTime);
+            dayValue.setQuietText("");
+        }
         dayDetail.setText(date);
-        dayTile.setContentDescription("Local time, " + time + ", " + date);
+        dayTile.setContentDescription("Local time, " + time + ", " + date + ", " + (expandedWidget==1?"expanded":"collapsed"));
         PowerReading power = readPower();
         String percentage = power.percent() < 0 ? "—" : power.percent() + "%";
-        batteryValue.setText(percentage);
+        batteryValue.setText(power.percent() < 0 ? "—" : String.valueOf(power.percent()));
+        batteryValue.setQuietText(power.percent() < 0 ? "" : "%");
         batteryDetail.setText(power.dashboardStatus());
         powerBars.setPercent(power.percent());
-        batteryTile.setContentDescription("Device power, " + (power.percent() < 0 ? "" : percentage + ", ") + power.dashboardStatus());
+        batteryTile.setContentDescription("Device power, " + (power.percent() < 0 ? "" : percentage + ", ") + power.dashboardStatus() + ", " + (expandedWidget==2?"expanded":"collapsed"));
     }
 
     private void showSessionLog() {
@@ -335,8 +560,8 @@ public final class ConsoleActivity extends Activity {
         else for (String entry : recentActions) add(content, label(entry, 15, PAPER, false), 12, FILL, WRAP);
         ScrollView scroller = new ScrollView(this);
         scroller.addView(content);
-        new AlertDialog.Builder(this).setTitle("Session log").setView(scroller)
-            .setPositiveButton("Done", null).show();
+        deckDialog(new AlertDialog.Builder(this).setTitle("Session log").setView(scroller)
+            .setPositiveButton("Done", null));
     }
 
     private void record(String action) {
@@ -353,6 +578,13 @@ public final class ConsoleActivity extends Activity {
 
     private void onReplySpeechState(ReplySpeech.State speechState) {
         boolean active = speechState == ReplySpeech.State.PREPARING || speechState == ReplySpeech.State.SPEAKING;
+        speaking = speechState == ReplySpeech.State.SPEAKING;
+        if (reply!=null) reply.setAccessibilityLiveRegion(active ? View.ACCESSIBILITY_LIVE_REGION_NONE : View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if (!active) {
+            pulseMeter.levels(null);
+            pulseMeter.setVisibility(View.GONE);
+            if (reply != null) reply.setText(lastReply);
+        }
         voiceButton.setText(active ? "Stop reply" : "Speak to ADVIS");
         readReply.setText(active ? "Stop reading" : "Read reply");
         switch (speechState) {
@@ -367,14 +599,15 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void showAbout() {
-        new AlertDialog.Builder(this).setTitle("ADVIS Console")
+        deckDialog(new AlertDialog.Builder(this).setTitle("ADVIS Console")
             .setMessage("This first build handles time, battery and timer requests on your phone. Typing these needs no account or connection. Read reply uses an installed offline English voice when available. Voice opens Android’s installed speech provider, which may use the network. ADVIS doesn’t keep a conversation history in this build.")
-            .setPositiveButton("Done", null).show();
+            .setPositiveButton("Done", null));
     }
 
     private void showComposer(boolean keyboard) {
         if (replySpeech != null) replySpeech.stop();
         typing = true;
+        applyCompactness();
         composer.setVisibility(View.VISIBLE);
         quickActions.setVisibility(View.GONE);
         draft.requestFocus();
@@ -387,6 +620,7 @@ public final class ConsoleActivity extends Activity {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(), 0);
         draft.setText("");
         typing = false;
+        applyCompactness();
         composer.setVisibility(View.GONE);
         quickActions.setVisibility(View.VISIBLE);
         process(text);
@@ -452,9 +686,12 @@ public final class ConsoleActivity extends Activity {
         }
         updateDashboard();
         showReply();
+        updateNowStrip(true);
+        if (timerPreview == 0) reveal(replyPanel, 180);
+        cueFeedback();
         setState(timerPreview > 0 ? "Awaiting confirmation" : "Ready · microphone off", false);
         signal.cue(timerPreview > 0 ? HudMotion.Cue.CONFIRM : HudMotion.Cue.RESULT);
-        replyPanel.requestRectangleOnScreen(new Rect(0, 0, replyPanel.getWidth(), dp(125)), false);
+        if (timerPreview == 0) replyPanel.requestRectangleOnScreen(new Rect(0, 0, replyPanel.getWidth(), dp(125)), false);
     }
 
     private PowerReading readPower() {
@@ -475,6 +712,7 @@ public final class ConsoleActivity extends Activity {
         int seconds = timerPreview;
         if (seconds <= 0) return;
         timerPreview = 0;
+        updateNowStrip(false);
         try {
             startActivity(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, false).putExtra(AlarmClock.EXTRA_MESSAGE, "ADVIS timer"));
@@ -489,14 +727,17 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void showReply() {
-        replyPanel.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
+        replyPanel.setVisibility(lastReply.isEmpty() || timerPreview > 0 ? View.GONE : View.VISIBLE);
         submitted.setText(lastRequest.isEmpty() ? "ADVIS" : "You: " + lastRequest);
         reply.setText(lastReply);
-        openClock.setVisibility(timerPreview > 0 ? View.VISIBLE : View.GONE);
         readReply.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private void setState(String text, boolean voiceRequested) { state.setText(text); signal.waiting(voiceRequested); }
+    private void setState(String text, boolean voiceRequested) {
+        state.setText(text);
+        state.setTextColor(timerPreview > 0 ? AMBER : CYAN);
+        signal.state(DeckState.reactor(voiceRequested, speaking, timerPreview));
+    }
     @Override protected void onPause() {
         super.onPause();
         statusClock.removeCallbacks(refreshDashboard);
@@ -520,6 +761,7 @@ public final class ConsoleActivity extends Activity {
         out.putString("request", lastRequest);
         out.putString("reply", lastReply);
         out.putInt("timer", timerPreview);
+        out.putInt("expanded", expandedWidget);
         out.putStringArrayList("session_actions", new ArrayList<>(recentActions));
         super.onSaveInstanceState(out);
     }
@@ -559,7 +801,7 @@ public final class ConsoleActivity extends Activity {
         b.setStateListAnimator(null);
         b.setBackgroundTintList(null);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(main ? 0x2e00374b : 0x328becff),
-            shape(main ? CYAN : PANEL, 16, main ? 0 : LINE), null));
+            main ? shape(CYAN,16,0) : glass(16,PANEL,CYAN), null));
         b.setForeground(new android.graphics.drawable.StateListDrawable() {{
             addState(new int[] {android.R.attr.state_focused}, shape(0x00000000, 16, main ? BASE : CYAN));
         }});
