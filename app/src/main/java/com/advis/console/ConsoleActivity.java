@@ -2,6 +2,8 @@ package com.advis.console;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.KeyguardManager;
+import android.app.role.RoleManager;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -19,6 +21,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.provider.AlarmClock;
+import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.text.InputFilter;
 import android.view.*;
@@ -31,7 +34,7 @@ public final class ConsoleActivity extends Activity {
     private int BASE, PANEL, LINE, CYAN;
     private static final int PAPER = 0xffedf7ff, QUIET = 0xffb5cad7, AMBER = 0xffffce83;
     private DeckProfile profile;
-    private static final int SPEECH = 41;
+    private static final int SPEECH = 41, ASSISTANT_ROLE = 42;
     private static final int FILL = -1, WRAP = -2;
     private LinearLayout surface, replyPanel, composer, quickActions, nowStrip;
     private FrostedPanel replyGlass;
@@ -55,10 +58,11 @@ public final class ConsoleActivity extends Activity {
         }
     };
     private EditText draft;
-    private Button openClock, readReply, voiceButton;
+    private Button openClock, readReply, voiceButton, useDictation;
+    private View focusRoot;
     private ReplySpeech replySpeech;
     private HudView signal;
-    private String lastRequest = "", lastReply = "";
+    private String lastRequest = "", lastReply = "", alternateDictation = "";
     private boolean awaitingVoice, typing, compactMode, speaking, cues;
     private int expandedWidget;
     private int timerPreview;
@@ -81,7 +85,7 @@ public final class ConsoleActivity extends Activity {
             lastRequest = saved.getString("request", "");
             lastReply = saved.getString("reply", "");
             timerPreview = saved.getInt("timer");
-            typing = saved.getBoolean("typing");
+            alternateDictation = saved.getString("alternate", "");
             expandedWidget = saved.getInt("expanded");
             ArrayList<String> restored = saved.getStringArrayList("session_actions");
             if (restored != null) recentActions.addAll(restored);
@@ -90,10 +94,12 @@ public final class ConsoleActivity extends Activity {
         updateDashboard();
         replySpeech = new ReplySpeech(this, this::onReplySpeechState);
         connectSpeechVisuals();
+        if (saved == null) enterFromAssist(getIntent());
     }
 
     private void createConsole(String initialDraft) {
         FrameLayout frame = new FrameLayout(this);
+        focusRoot=frame;
         frame.setBackgroundColor(BASE);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -101,6 +107,7 @@ public final class ConsoleActivity extends Activity {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 android.graphics.Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
+                if (draft!=null && draft.hasFocus()) setEditing(insets.isVisible(WindowInsets.Type.ime()));
                 return insets;
             });
         }
@@ -202,6 +209,7 @@ public final class ConsoleActivity extends Activity {
 
         readReply = button("Read reply", false);
         readReply.setOnClickListener(v -> {
+            if (isLocked()) { setState("Unlock your phone to read the reply",false); return; }
             if (replySpeech == null) return;
             if (replySpeech.active()) replySpeech.stop();
             else replySpeech.read(lastReply);
@@ -247,47 +255,53 @@ public final class ConsoleActivity extends Activity {
         add(dock,quickActions, 6,FILL,WRAP);
         frame.addView(dockShell, new FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM));
         composer = row();
-        draft = new EditText(this);
+        useDictation = button("Use voice draft",false);
+        useDictation.setOnClickListener(v -> useAlternateDictation());
+        add(dock,useDictation,5,WRAP,WRAP);
+        updateAlternateDictation();
+        draft = new EditText(this) {
+            @Override public boolean onKeyPreIme(int code,KeyEvent event) {
+                if(code==KeyEvent.KEYCODE_BACK && event.getAction()==KeyEvent.ACTION_UP) {
+                    post(() -> focusRoot.requestFocus());
+                }
+                return super.onKeyPreIme(code,event);
+            }
+        };
         draft.setSingleLine(true);
-        draft.setFilters(new InputFilter[] { new InputFilter.LengthFilter(400) });
+        draft.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        draft.setFilters(new InputFilter[]{new InputFilter.LengthFilter(CommandEntry.LIMIT)});
         draft.setText(initialDraft);
         draft.setTextColor(PAPER);
         draft.setHintTextColor(QUIET);
-        draft.setHint("Type a command");
+        draft.setHint("Write a command");
         draft.setTextSize(16);
         draft.setTypeface(body);
-        draft.setPadding(dp(13), 0, dp(13), 0);
-        draft.setBackground(shape(PANEL, 14, LINE));
-        draft.setMinHeight(dp(52));
-        draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
-        draft.setOnEditorActionListener((v, id, event) -> {
-            if (id != android.view.inputmethod.EditorInfo.IME_ACTION_SEND) return false;
+        draft.setPadding(dp(13),0,dp(13),0);
+        draft.setBackground(shape(PANEL,14,LINE));
+        draft.setMinHeight(dp(51));
+        draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        draft.setOnEditorActionListener((v,id,event) -> {
+            boolean pressedEnter=event!=null && event.getKeyCode()==KeyEvent.KEYCODE_ENTER
+                && event.getAction()==KeyEvent.ACTION_UP;
+            if(id!=android.view.inputmethod.EditorInfo.IME_ACTION_SEND && !pressedEnter) return false;
             sendDraft();
             return true;
         });
-        composer.addView(draft, new LinearLayout.LayoutParams(0, WRAP, 1));
-        Button send = button("Send", true);
+        draft.setOnFocusChangeListener((v,focused) -> setEditing(focused));
+        composer.addView(draft,new LinearLayout.LayoutParams(0,WRAP,1));
+        Button send=button("Send",true);
         send.setOnClickListener(v -> sendDraft());
-        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(WRAP, WRAP);
-        sendParams.setMarginStart(dp(8));
-        composer.addView(send, sendParams);
-        add(dock, composer, 0, FILL, WRAP);
-        composer.setVisibility(typing ? View.VISIBLE : View.GONE);
-        quickActions.setVisibility(typing ? View.GONE : View.VISIBLE);
+        LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(WRAP,WRAP);
+        sendParams.setMarginStart(dp(7));
+        composer.addView(send,sendParams);
+        add(dock,composer,7,FILL,WRAP);
 
-        LinearLayout actions = row();
-        voiceButton = button("Speak to ADVIS", true);
+        voiceButton = button("Speak to ADVIS", false);
         voiceButton.setOnClickListener(v -> {
             if (replySpeech != null && replySpeech.active()) replySpeech.stop();
             else launchVoice();
         });
-        actions.addView(voiceButton, new LinearLayout.LayoutParams(0, WRAP, 1));
-        Button type = button("Type", false);
-        type.setOnClickListener(v -> showComposer(true));
-        LinearLayout.LayoutParams typeParams = new LinearLayout.LayoutParams(WRAP, WRAP);
-        typeParams.setMarginStart(dp(8));
-        actions.addView(type, typeParams);
-        add(dock, actions, 9, FILL, WRAP);
+        add(dock,voiceButton,6,FILL,WRAP);
         frame.setFocusableInTouchMode(true);
         setContentView(frame);
         frame.requestFocus();
@@ -355,7 +369,7 @@ public final class ConsoleActivity extends Activity {
             .setItems(new String[]{compactMode ? "Full reactor view" : "Compact console", "Theme: " + profile.label,
                 "Extra sound and haptic cues: " + (cues ? "On" : "Off"),
                 "Glass effects: " + (glassEnabled ? "On" : "Off"),
-                "Capabilities", "About ADVIS"}, (d,i) -> {
+                "Android assistant", "Capabilities", "About ADVIS"}, (d,i) -> {
                 if (i==0) {
                     getPreferences(MODE_PRIVATE).edit().putBoolean("compact", !compactMode).apply();
                     recreate();
@@ -367,8 +381,9 @@ public final class ConsoleActivity extends Activity {
                 } else if (i==3) {
                     getPreferences(MODE_PRIVATE).edit().putBoolean("glass", !glassEnabled).apply();
                     recreate();
-                } else if (i==4) showCapabilities();
-                else if (i==5) showAbout();
+                } else if (i==4) showAssistantSetup();
+                else if (i==5) showCapabilities();
+                else if (i==6) showAbout();
             })
             .setNegativeButton("Close",null));
     }
@@ -646,29 +661,96 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void showComposer(boolean keyboard) {
-        if (replySpeech != null) replySpeech.stop();
-        typing = true;
+        if(replySpeech!=null) replySpeech.stop();
+        if(keyboard) {
+            draft.requestFocus();
+            draft.post(() -> getSystemService(InputMethodManager.class).showSoftInput(draft,InputMethodManager.SHOW_IMPLICIT));
+        }
+    }
+
+    private void setEditing(boolean editing) {
+        if(typing==editing) return;
+        if(editing && replySpeech!=null) replySpeech.stop();
+        typing=editing;
         applyCompactness();
-        composer.setVisibility(View.VISIBLE);
-        quickActions.setVisibility(View.GONE);
-        draft.requestFocus();
-        if (keyboard) draft.post(() -> getSystemService(InputMethodManager.class).showSoftInput(draft, InputMethodManager.SHOW_IMPLICIT));
+        quickActions.setVisibility(typing ? View.GONE : View.VISIBLE);
+    }
+
+    private void updateAlternateDictation() {
+        if(useDictation!=null) useDictation.setVisibility(alternateDictation.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void useAlternateDictation() {
+        if(alternateDictation.isEmpty()) return;
+        draft.setText(alternateDictation);
+        draft.setSelection(draft.length());
+        alternateDictation="";
+        updateAlternateDictation();
+        setState("Review your voice draft · microphone off",false);
     }
 
     private void sendDraft() {
-        String text = draft.getText().toString().trim();
-        if (text.isEmpty()) { draft.setError("Enter a command first"); return; }
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(), 0);
+        if(isLocked()) { setState("Unlock your phone to send a command",false); return; }
+        String text=CommandEntry.command(draft.getText().toString());
+        if(text.isEmpty()) { draft.setError("Enter a command first"); return; }
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(),0);
         draft.setText("");
-        typing = false;
-        applyCompactness();
-        composer.setVisibility(View.GONE);
-        quickActions.setVisibility(View.VISIBLE);
+        alternateDictation="";
+        updateAlternateDictation();
+        focusRoot.requestFocus();
+        setEditing(false);
         process(text);
+    }
+
+    private boolean isLocked() {
+        KeyguardManager guard=getSystemService(KeyguardManager.class);
+        return guard!=null && guard.isKeyguardLocked();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        enterFromAssist(intent);
+    }
+
+    private void enterFromAssist(Intent intent) {
+        if (intent==null || !Intent.ACTION_ASSIST.equals(intent.getAction())) return;
+        // An exported activity cannot trust who constructed this Intent. No extras are read
+        // and even a correctly chosen system shortcut never opens the microphone on its own.
+        setState(isLocked() ? "Unlock your phone to use ADVIS" : "Assistant shortcut · tap Speak or write",false);
+    }
+
+    private void showAssistantSetup() {
+        String current="Choose ADVIS as your default assistant to open it with a supported Android shortcut.";
+        if(Build.VERSION.SDK_INT>=29) {
+            RoleManager roles=getSystemService(RoleManager.class);
+            if(roles!=null && roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && roles.isRoleHeld(RoleManager.ROLE_ASSISTANT))
+                current="Android reports ADVIS is your default assistant. Use the assistant shortcut your phone supports.";
+        }
+        deckDialog(new AlertDialog.Builder(this).setTitle("Android assistant")
+            .setMessage(current + "\n\nThe shortcut opens the console. You still tap Speak to start voice input. Saying ADVIS does not wake this build, and a powered-off phone cannot listen.")
+            .setPositiveButton("Android setup",(d,w)->openAssistantPicker())
+            .setNegativeButton("Close",null));
+    }
+
+    private void openAssistantPicker() {
+        if(Build.VERSION.SDK_INT>=29) {
+            RoleManager roles=getSystemService(RoleManager.class);
+            if(roles!=null && roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT)
+                    && !roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                try { startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT),ASSISTANT_ROLE); return; }
+                catch (ActivityNotFoundException | SecurityException unavailable) { /* Use visible settings below. */ }
+            }
+        }
+        try { startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)); }
+        catch(ActivityNotFoundException | SecurityException unavailable) {
+            try { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+            catch(ActivityNotFoundException | SecurityException failed) { setState("Android setup isn’t available",false); }
+        }
     }
 
     private void launchVoice() {
         if (awaitingVoice) return;
+        if (isLocked()) { setState("Unlock your phone to speak to ADVIS",false); return; }
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PROMPT, "What can I do for you?")
@@ -687,6 +769,15 @@ public final class ConsoleActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == ASSISTANT_ROLE) {
+            if(Build.VERSION.SDK_INT>=29) {
+                RoleManager roles=getSystemService(RoleManager.class);
+                boolean selected=roles!=null && roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT)
+                    && roles.isRoleHeld(RoleManager.ROLE_ASSISTANT);
+                setState(selected ? "Default assistant set · microphone off" : "Default assistant unchanged",false);
+            }
+            return;
+        }
         if (request != SPEECH) return;
         awaitingVoice = false;
         ArrayList<String> options = result == RESULT_OK && data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
@@ -696,12 +787,16 @@ public final class ConsoleActivity extends Activity {
             return;
         }
         // A speech result is a draft, never an automatic instruction.
-        if (draft.length() == 0) draft.setText(transcript);
-        setState("Review your draft · microphone off", false);
-        showComposer(false);
+        CommandEntry.Dictation merged=CommandEntry.merge(draft.getText().toString(),transcript);
+        draft.setText(merged.draft());
+        alternateDictation=merged.alternative();
+        updateAlternateDictation();
+        setState(alternateDictation.isEmpty() ? "Review your draft · microphone off"
+            : "Typed draft kept · voice draft available",false);
     }
 
     private void process(String input) {
+        if(isLocked()) { setState("Unlock your phone to use ADVIS",false); return; }
         if (replySpeech != null) replySpeech.stop();
         lastRequest = input;
         timerPreview = 0;
@@ -750,6 +845,7 @@ public final class ConsoleActivity extends Activity {
     }
 
     private void handOffTimer() {
+        if(isLocked()) { setState("Unlock your phone to open Clock",false); return; }
         if (replySpeech != null) replySpeech.stop();
         int seconds = timerPreview;
         if (seconds <= 0) return;
@@ -799,7 +895,7 @@ public final class ConsoleActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putBoolean("voice", awaitingVoice);
-        out.putBoolean("typing", typing);
+        out.putString("alternate",alternateDictation);
         out.putString("draft", draft.getText().toString());
         out.putString("request", lastRequest);
         out.putString("reply", lastReply);

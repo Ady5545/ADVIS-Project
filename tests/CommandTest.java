@@ -72,6 +72,11 @@ public final class CommandTest {
         BackdropPixels.blur(flat,new int[4],2,2,4);
         expect(flat[0],0xff123456);
         expect(flat[3],0xff123456);
+        expect(CommandEntry.merge("", "battery"), new CommandEntry.Dictation("battery",""));
+        expect(CommandEntry.merge("time", "battery"), new CommandEntry.Dictation("time","battery"));
+        expect(CommandEntry.merge("time", "  "), new CommandEntry.Dictation("time",""));
+        expect(CommandEntry.command(" battery  "), "battery");
+        expect(CommandEntry.command("x".repeat(399)+"😀").length(),399);
         System.out.println(done + " assertions passed");
     }
 }
