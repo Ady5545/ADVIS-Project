@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <application android:theme="@style/Theme.Advis" android:label="@string/app_name"
+        android:icon="@drawable/advis_icon" android:allowBackup="false" android:dataExtractionRules="@xml/no_backup" android:supportsRtl="true">
+        <activity android:name=".ConsoleActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
